@@ -1,0 +1,141 @@
+# ORACLE Default Configuration
+# This file contains the default configuration for ORACLE.
+# These values can be overridden by environment, machine, or user configs.
+
+# Environment
+environment: dev
+machine_type: laptop
+
+# Directories
+directories:
+  root: /oracle
+  data: /oracle/data
+  corpus: /oracle/corpus
+  investigations: /oracle/investigations
+  logs: /oracle/logs
+  config: /oracle/config
+  migrations: /oracle/migrations
+  test_corpus: /oracle/test_corpus
+  test_corpus_ground_truth: /oracle/test_corpus_ground_truth
+
+# Neo4j Configuration
+neo4j:
+  uri: bolt://localhost:7687
+  username: neo4j
+  password: changeme_strong_password
+  database: neo4j
+  max_pool_size: 50
+  connection_timeout: 30
+  max_transaction_retry_time: 30
+
+# Qdrant Configuration
+qdrant:
+  host: localhost
+  port: 6333
+  grpc_port: 6334
+  collection_name: oracle_corpus
+  timeout: 60
+  prefer_grpc: false
+
+# Embedding Configuration
+embedding:
+  host: localhost
+  port: 7997
+  model: jinaai/jina-embeddings-v5-text-small
+  dimension: 1024
+  batch_size: 32
+  timeout: 120
+
+# Entity Extraction Configuration
+entity_extraction:
+  model: fastino/gliner2-base-v1
+  device: cuda
+  batch_size: 8
+  confidence_threshold: 0.5
+  include_spans: true
+  max_entities_per_chunk: 50
+
+# Groq API Configuration
+groq:
+  api_key: ""
+  model: llama-3.3-70b-versatile
+  max_tokens: 8192
+  temperature: 0.3
+  timeout: 60
+
+# Gemini API Configuration
+gemini:
+  api_key: ""
+  model: gemini-2.5-flash
+  max_tokens: 8192
+  temperature: 0.3
+  timeout: 60
+
+# OpenRouter API Configuration
+openrouter:
+  api_key: ""
+  model: anthropic/claude-sonnet-4-5:free
+  max_tokens: 8192
+  temperature: 0.3
+  timeout: 60
+
+# Model Routing Configuration
+model_routing:
+  primary_provider: groq
+  fallback_provider: gemini
+  tertiary_provider: openrouter
+  max_retries: 3
+  retry_delay: 1.0
+  exponential_backoff: true
+
+# Ingestion Configuration
+ingestion:
+  workers: 4
+  batch_size: 32
+  chunk_size: 512
+  chunk_overlap: 64
+  max_queue_size: 500
+  parse_timeout: 300
+  embed_timeout: 120
+  extract_timeout: 60
+
+# GPU Configuration
+gpu:
+  device: cuda
+  mutex_timeout: 300
+  max_vram_usage_gb: 12.0
+  enable_flash_attention: true
+  enable_quantization: true
+  quantization_bits: 4
+
+# Visualization Configuration
+visualization:
+  server_port: 8765
+  max_nodes: 3000
+  auto_open_browser: true
+  bloom_strength: 0.8
+  bloom_radius: 0.6
+  bloom_threshold: 0.1
+
+# Reporting Configuration
+reporting:
+  min_confidence: 0.6
+  citation_style: inline
+  include_appendix: true
+  max_report_size_mb: 100.0
+
+# Logging Configuration
+logging:
+  level: INFO
+  format: json
+  file: true
+  console: true
+  max_file_size_mb: 100.0
+  backup_count: 5
+
+# Testing Configuration
+testing:
+  enabled: true
+  coverage_target: 0.8
+  parallel_workers: 4
+  timeout: 300

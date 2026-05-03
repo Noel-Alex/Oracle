@@ -1,0 +1,182 @@
+[project]
+name = "oracle"
+version = "0.1.0"
+description = "ORACLE — Omnidirectional Research Agent with Corpus Logic and Epistemological Engine"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "MIT"}
+authors = [
+    {name = "ORACLE Team"}
+]
+keywords = [
+    "research",
+    "knowledge-graph",
+    "investigation",
+    "ai",
+    "agent",
+    "neo4j",
+    "qdrant",
+    "langgraph"
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+dependencies = [
+    # Core
+    "pydantic>=2.0.0",
+    "pydantic-settings>=2.0.0",
+    "pyyaml>=6.0.0",
+    "python-dotenv>=1.0.0",
+    
+    # Async
+    "asyncio>=3.4.3",
+    "aiohttp>=3.9.0",
+    "aiofiles>=23.0.0",
+    
+    # Neo4j
+    "neo4j>=5.14.0",
+    
+    # Qdrant
+    "qdrant-client>=1.7.0",
+    
+    # LangGraph
+    "langgraph>=0.0.20",
+    "langchain>=0.1.0",
+    "langchain-core>=0.1.0",
+    
+    # Document Processing
+    "docling>=0.1.0",
+    "pymupdf>=1.23.0",
+    "python-docx>=1.1.0",
+    "pillow>=10.0.0",
+    
+    # Embeddings
+    "infinity-emb>=0.0.30",
+    
+    # Entity Extraction
+    "gliner>=0.1.0",
+    
+    # API Clients
+    "groq>=0.4.0",
+    "google-generativeai>=0.3.0",
+    "openai>=1.0.0",
+    
+    # TUI
+    "textual>=0.44.0",
+    
+    # Visualization
+    "fastapi>=0.104.0",
+    "uvicorn>=0.24.0",
+    "websockets>=12.0.0",
+    
+    # Reporting
+    "jinja2>=3.1.0",
+    "markdown>=3.5.0",
+    
+    # Logging
+    "structlog>=23.2.0",
+    
+    # Utilities
+    "tqdm>=4.66.0",
+    "rich>=13.7.0",
+    "click>=8.1.0",
+    "typer>=0.9.0",
+    
+    # Testing
+    "pytest>=7.4.0",
+    "pytest-asyncio>=0.21.0",
+    "pytest-cov>=4.1.0",
+    "pytest-mock>=3.12.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.4.0",
+    "pytest-asyncio>=0.21.0",
+    "pytest-cov>=4.1.0",
+    "pytest-mock>=3.12.0",
+    "black>=23.12.0",
+    "ruff>=0.1.0",
+    "mypy>=1.7.0",
+    "pre-commit>=3.6.0",
+]
+
+gpu = [
+    "torch>=2.1.0",
+    "transformers>=4.35.0",
+]
+
+all = [
+    "oracle[dev,gpu]",
+]
+
+[project.scripts]
+oracle = "oracle.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.black]
+line-length = 100
+target-version = ['py311']
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+select = [
+    "E",
+    "F",
+    "W",
+    "I",
+    "N",
+    "UP",
+    "B",
+    "C4",
+]
+ignore = [
+    "E501",
+]
+
+[tool.mypy]
+python_version = "3.11"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+addopts = [
+    "--cov=oracle",
+    "--cov-report=term-missing",
+    "--cov-report=html",
+    "-v",
+]
+
+[tool.coverage.run]
+source = ["oracle"]
+omit = [
+    "tests/*",
+    "*/__init__.py",
+]
+
+[tool.coverage.report]
+exclude_lines = [
+    "pragma: no cover",
+    "def __repr__",
+    "raise AssertionError",
+    "raise NotImplementedError",
+    "if __name__ == .__main__.:",
+    "if TYPE_CHECKING:",
+]

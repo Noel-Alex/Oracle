@@ -1,0 +1,41 @@
+# ORACLE Development Configuration
+# This file contains development-specific overrides.
+
+# Environment
+environment: dev
+machine_type: laptop
+
+# Directories (use relative paths for development)
+directories:
+  root: ./data
+  data: ./data
+  corpus: ./corpus
+  investigations: ./investigations
+  logs: ./logs
+  config: ./config
+  migrations: ./migrations
+  test_corpus: ./test_corpus
+  test_corpus_ground_truth: ./test_corpus_ground_truth
+
+# Logging (more verbose for development)
+logging:
+  level: DEBUG
+  format: console
+  file: true
+  console: true
+
+# Testing (enabled for development)
+testing:
+  enabled: true
+  coverage_target: 0.8
+  parallel_workers: 4
+  timeout: 300
+
+# GPU (use GPU if available)
+gpu:
+  device: cuda
+  mutex_timeout: 300
+  max_vram_usage_gb: 12.0
+  enable_flash_attention: true
+  enable_quantization: true
+  quantization_bits: 4

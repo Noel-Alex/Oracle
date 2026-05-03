@@ -1,0 +1,91 @@
+# ORACLE Production Environment Configuration
+# This file contains configuration for production environments.
+
+# Environment
+environment: production
+machine_type: server
+
+# Directories
+directories:
+  root: /oracle
+  data: /oracle/data
+  corpus: /oracle/corpus
+  investigations: /oracle/investigations
+  logs: /oracle/logs
+  config: /oracle/config
+  migrations: /oracle/migrations
+  test_corpus: /oracle/test_corpus
+  test_corpus_ground_truth: /oracle/test_corpus_ground_truth
+
+# Neo4j (production server)
+neo4j:
+  uri: bolt://production-neo4j.internal:7687
+  username: neo4j
+  password: ${NEO4J_PASSWORD}
+  database: neo4j
+  max_pool_size: 200
+  connection_timeout: 30
+  max_transaction_retry_time: 30
+
+# Qdrant (production server)
+qdrant:
+  host: production-qdrant.internal
+  port: 6333
+  grpc_port: 6334
+  collection_name: oracle_corpus
+  timeout: 60
+  prefer_grpc: true
+
+# Embedding (production GPU server)
+embedding:
+  host: production-embedding.internal
+  port: 7997
+  model: jinaai/jina-embeddings-v5-text-small
+  dimension: 1024
+  batch_size: 128
+  timeout: 120
+
+# Entity Extraction (production GPU server)
+entity_extraction:
+  model: fastino/gliner2-base-v1
+  device: cuda
+  batch_size: 32
+  confidence_threshold: 0.5
+  include_spans: true
+  max_entities_per_chunk: 50
+
+# Ingestion (production settings)
+ingestion:
+  workers: 16
+  batch_size: 128
+  chunk_size: 512
+  chunk_overlap: 64
+  max_queue_size: 2000
+  parse_timeout: 300
+  embed_timeout: 120
+  extract_timeout: 60
+
+# GPU (production settings)
+gpu:
+  device: cuda
+  mutex_timeout: 300
+  max_vram_usage_gb: 12.0
+  enable_flash_attention: true
+  enable_quantization: true
+  quantization_bits: 4
+
+# Logging (production settings)
+logging:
+  level: WARNING
+  format: json
+  file: true
+  console: false
+  max_file_size_mb: 1000.0
+  backup_count: 30
+
+# Testing (disabled for production)
+testing:
+  enabled: false
+  coverage_target: 0.0
+  parallel_workers: 0
+  timeout: 0
