@@ -1,0 +1,24 @@
+{
+  "files_processed": [],
+  "files_failed": [
+    "pipeline"
+  ],
+  "chunks_per_file": {},
+  "entities_per_file": {},
+  "errors": [
+    "pipeline: FileDiscoveryWorker.__init__() got an unexpected keyword argument 'root_dir'"
+  ],
+  "warnings": [],
+  "chunk_samples": [],
+  "entity_samples": [],
+  "search_results": [],
+  "summary": {
+    "total_files": 1,
+    "successful": 0,
+    "failed": 1,
+    "total_errors": 1,
+    "total_warnings": 0,
+    "total_chunks": 0,
+    "total_entities": 0
+  }
+}
