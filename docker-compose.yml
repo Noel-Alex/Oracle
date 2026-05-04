@@ -6,8 +6,8 @@ services:
     image: qdrant/qdrant:v1.12.0
     container_name: oracle-qdrant
     ports:
-      - "6333:6333"
-      - "6334:6334"
+      - "16333:6333"
+      - "16334:6334"
     volumes:
       - qdrant_data:/qdrant/storage
     environment:
@@ -26,8 +26,8 @@ services:
     image: neo4j:5.23.0-community
     container_name: oracle-neo4j
     ports:
-      - "7474:7474"
-      - "7687:7687"
+      - "17474:7474"
+      - "17687:7687"
     volumes:
       - neo4j_data:/data
       - neo4j_logs:/logs
@@ -51,7 +51,7 @@ services:
     image: prom/prometheus:v2.54.1
     container_name: oracle-prometheus
     ports:
-      - "9090:9090"
+      - "19090:9090"
     volumes:
       - ./config/prometheus.yml:/etc/prometheus/prometheus.yml
       - prometheus_data:/prometheus
@@ -73,7 +73,7 @@ services:
     image: grafana/grafana:11.1.0
     container_name: oracle-grafana
     ports:
-      - "3000:3000"
+      - "13000:3000"
     volumes:
       - grafana_data:/var/lib/grafana
       - ./config/grafana/dashboards:/etc/grafana/provisioning/dashboards
@@ -96,7 +96,7 @@ services:
     image: prom/alertmanager:v0.27.0
     container_name: oracle-alertmanager
     ports:
-      - "9093:9093"
+      - "19093:9093"
     volumes:
       - ./config/alertmanager.yml:/etc/alertmanager/alertmanager.yml
       - alertmanager_data:/alertmanager

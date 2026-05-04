@@ -111,7 +111,7 @@ class IngestionConfig:
     entity_extraction_timeout: int = 300
     
     # Vector store config
-    vector_store_url: str = "http://localhost:6333"
+    vector_store_url: str = "http://localhost:16333"
     vector_store_collection: str = "oracle_vectors"
     vector_store_batch_size: int = 100
     vector_store_timeout: int = 300
