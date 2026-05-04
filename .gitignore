@@ -286,6 +286,19 @@ secrets/
 tests/data/
 tests/fixtures/
 
+# Test corpus (large files)
+test_corpus/*.pdf
+test_corpus/*.docx
+test_corpus/*.jpg
+test_corpus/*.png
+test_corpus/*.mp3
+test_corpus/*.wav
+test_corpus/*.mp4
+test_corpus/*.avi
+
+# Docker volumes
+docker/volumes/
+
 # ============================================
 # Documentation Builds
 # ============================================
