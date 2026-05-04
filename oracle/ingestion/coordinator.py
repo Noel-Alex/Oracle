@@ -47,7 +47,7 @@ from oracle.ingestion.embedding import (
     EmbeddingProgress,
     EmbeddingStats,
 )
-from oracle.ingestion.entity_extraction import (
+from oracle.ingestion.entity_extraction_gliner import (
     EntityExtractionWorker,
     Entity,
     EntityExtractionResult,
@@ -105,8 +105,8 @@ class IngestionConfig:
     embedding_timeout: int = 300
     
     # Entity extraction config
-    entity_extraction_model: str = "en_core_web_sm"
-    entity_extraction_types: List[str] = field(default_factory=lambda: ["PERSON", "ORG", "GPE"])
+    entity_extraction_model: str = "urchade/gliner_multi-v2.1"
+    entity_extraction_types: List[str] = field(default_factory=lambda: ["person", "organization", "location", "event", "date"])
     entity_extraction_batch_size: int = 32
     entity_extraction_timeout: int = 300
     
@@ -263,6 +263,7 @@ class IngestionCoordinator:
             model_name=config.entity_extraction_model,
             batch_size=config.entity_extraction_batch_size,
             timeout_seconds=config.entity_extraction_timeout,
+            entity_types=config.entity_extraction_types,
         )
         
         self._vector_store = VectorStoreWorker(

@@ -5,7 +5,7 @@ This module implements high-performance entity extraction for the ingestion pipe
 with comprehensive error handling, progress tracking, and smart entity recognition.
 
 Key Features:
-- Named Entity Recognition (NER) using spaCy
+- Named Entity Recognition (NER) using GLiNER2
 - Custom entity extraction rules
 - Async processing with configurable batch size
 - Progress tracking and statistics
