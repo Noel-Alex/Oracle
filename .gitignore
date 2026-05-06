@@ -83,11 +83,10 @@ tests/e2e_test_output/
 tests/full_pipeline_test_output/
 tests/test_output/
 
-# Documentation drafts
+# Documentation drafts (keep only essential ones)
 *_DRAFT.md
 *_NOTES.md
 *_PLAN.md
-*_SUMMARY.md
 *_STATUS.md
 *_UPDATE.md
 *_RESULTS.md
@@ -95,23 +94,11 @@ tests/test_output/
 *_OPTIMIZATION.md
 *_IMPROVEMENTS.md
 *_FIXES.md
-*_FIX_SUMMARY.md
 
-# Temporary markdown files
-E2E_TEST_RESULTS*.md
-ENTITY_EXTRACTION*.md
-GLINER*.md
-MONITORING*.md
-OPTIMIZATION*.md
-PERFORMANCE*.md
-FIX*.md
-IMPLEMENTATION*.md
-PHASE_*.md
-
-# Keep only essential documentation
-!docs/
-!README.md
+# Temporary markdown files (keep important ones)
+!CHUNKING_ENHANCEMENTS_SUMMARY.md
 !MASTER_TODO.md
+!README.md
 
 # Backup files
 *.bak
