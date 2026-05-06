@@ -598,6 +598,7 @@ class TestEntityExtractionIntegration:
             worker_config={
                 'batch_size': 16,
                 'entity_types': [EntityType.PERSON, EntityType.ORGANIZATION],
+                'enable_deduplication': False,  # Disable deduplication for this test
             },
         )
         
@@ -609,29 +610,31 @@ class TestEntityExtractionIntegration:
                 f"chunk_{i}",
             ))
         
-        # Mock GLiNER2 to return 2 entities per chunk
-        def mock_extract_entities(text, chunk_id):
+        # Mock GLiNER2 model to return 2 entities per chunk
+        def mock_predict_entities(text, labels):
             return [
-                Entity(
-                    text="John Doe",
-                    entity_type=EntityType.PERSON,
-                    start_position=0,
-                    end_position=8,
-                    confidence=0.95,
-                    chunk_id=chunk_id,
-                ),
-                Entity(
-                    text="Acme Corp",
-                    entity_type=EntityType.ORGANIZATION,
-                    start_position=20,
-                    end_position=29,
-                    confidence=0.95,
-                    chunk_id=chunk_id,
-                ),
+                {
+                    'text': 'John Doe',
+                    'label': 'person',
+                    'score': 0.95,
+                    'start': 0,
+                    'end': 8,
+                },
+                {
+                    'text': 'Acme Corp',
+                    'label': 'organization',
+                    'score': 0.95,
+                    'start': 20,
+                    'end': 29,
+                },
             ]
         
-        # Mock the _extract_entities method on the worker
-        with patch.object(pool.worker, '_extract_entities', side_effect=mock_extract_entities):
+        # Create a mock model object
+        mock_model = MagicMock()
+        mock_model.predict_entities = mock_predict_entities
+        
+        # Mock the model loading and predict_entities
+        with patch.object(pool.worker, '_model', mock_model):
             results = await pool.extract_batch(chunks, batch_size=5)
             
             # Check results
