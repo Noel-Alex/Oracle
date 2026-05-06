@@ -1,19 +1,8 @@
-# ORACLE Git Ignore File
-# Comprehensive .gitignore for ORACLE project
-
-# ============================================
 # Python
-# ============================================
-
-# Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
 *$py.class
-
-# C extensions
 *.so
-
-# Distribution / packaging
 .Python
 build/
 develop-eggs/
@@ -27,315 +16,107 @@ parts/
 sdist/
 var/
 wheels/
-pip-wheel-metadata/
-share/python-wheels/
 *.egg-info/
 .installed.cfg
 *.egg
-MANIFEST
 
-# PyInstaller
-*.manifest
-*.spec
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+.venv-old/
 
-# Unit test / coverage reports
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Testing
+.pytest_cache/
+.coverage
 htmlcov/
 .tox/
 .nox/
-.coverage
-.coverage.*
-.cache
-nosetests.xml
 coverage.xml
 *.cover
-*.py,cover
 .hypothesis/
-.pytest_cache/
 
-# Translations
-*.mo
-*.pot
-
-# Django stuff:
+# Data and temporary files
+data/
+*.db
+*.sqlite
+*.sqlite3
 *.log
-local_settings.py
-db.sqlite3
-db.sqlite3-journal
+*.tmp
+*.temp
+test_corpus/
+test_corpus_ground_truth/
 
-# Flask stuff:
-instance/
-.webassets-cache
-
-# Scrapy stuff:
-.scrapy
-
-# Sphinx documentation
-docs/_build/
-
-# PyBuilder
-target/
+# Output directories
+output/
+results/
+logs/
+*.out
 
 # Jupyter Notebook
 .ipynb_checkpoints
 
-# IPython
-profile_default/
-ipython_config.py
-
-# pyenv
-.python-version
-
-# pipenv
-Pipfile.lock
-
-# PEP 582
-__pypackages__/
-
-# Celery stuff
-celerybeat-schedule
-celerybeat.pid
-
-# SageMath parsed files
-*.sage.py
-
-# Environments
+# Environment variables
 .env
-.venv
-env/
-venv/
-ENV/
-env.bak/
-venv.bak/
-
-# Spyder project settings
-.spyderproject
-.spyproject
-
-# Rope project settings
-.ropeproject
-
-# mkdocs documentation
-/site
-
-# mypy
-.mypy_cache/
-.dmypy.json
-dmypy.json
-
-# Pyre type checker
-.pyre/
-
-# ============================================
-# ORACLE Specific
-# ============================================
-
-# Data directories (large files)
-/oracle/corpus/
-/oracle/processed/
-/oracle/data/
-/oracle/investigations/
-/oracle/logs/
-
-# SQLite databases
-*.db
-*.sqlite
-*.sqlite3
-
-# Neo4j data
-/oracle/data/neo4j/
-
-# Qdrant data
-/oracle/data/qdrant/
-
-# Checkpoints and state
-/oracle/investigations/*/checkpoint.db
-/oracle/investigations/*/journal.md
-
-# Temporary files
-*.tmp
-*.temp
-*.bak
-*.backup
-
-# ============================================
-# IDE
-# ============================================
-
-# VSCode
-.vscode/
-!.vscode/settings.json
-!.vscode/tasks.json
-!.vscode/launch.json
-!.vscode/extensions.json
-
-# JetBrains IDEs
-.idea/
-*.iml
-*.iws
-*.ipr
-
-# Vim
-*.swp
-*.swo
-*~
-.*.sw[a-z]
-
-# Emacs
-*~
-\#*\#
-/.emacs.desktop
-/.emacs.desktop.lock
-*.elc
-
-# Sublime Text
-*.sublime-project
-*.sublime-workspace
-
-# ============================================
-# OS
-# ============================================
-
-# macOS
-.DS_Store
-.AppleDouble
-.LSOverride
-Icon
-._*
-.DocumentRevisions-V100
-.fseventsd
-.Spotlight-V100
-.TemporaryItems
-.Trashes
-.VolumeIcon.icns
-.com.apple.timemachine.donotpresent
-.AppleDB
-.AppleDesktop
-Network Trash Folder
-Temporary Items
-.apdisk
-
-# Windows
-Thumbs.db
-Thumbs.db:encryptable
-ehthumbs.db
-ehthumbs_vista.db
-*.stackdump
-[Dd]esktop.ini
-$RECYCLE.BIN/
-*.lnk
-
-# Linux
-*~
-.directory
-.Trash-*
-
-# ============================================
-# Docker
-# ============================================
-
-# Docker volumes
-docker/volumes/
-
-# ============================================
-# Logs
-# ============================================
-
-# Log files
-*.log
-logs/
-*.log.*
-
-# ============================================
-# Secrets
-# ============================================
-
-# API keys and secrets
 .env.local
 .env.*.local
-secrets/
-*.pem
-*.key
-*.crt
-*.csr
 
-# ============================================
-# Large Files
-# ============================================
+# ORACLE specific
+/oracle/data
+/oracle/corpus
+/oracle/investigations
+/oracle/logs
+/oracle/test_corpus
+/oracle/test_corpus_ground_truth
 
-# Large files (>100MB)
-*.zip
-*.tar
-*.tar.gz
-*.rar
-*.7z
+# Test outputs
+tests/e2e_test_output/
+tests/full_pipeline_test_output/
+tests/test_output/
 
-# ============================================
-# Backup Files
-# ============================================
+# Documentation drafts
+*_DRAFT.md
+*_NOTES.md
+*_PLAN.md
+*_SUMMARY.md
+*_STATUS.md
+*_UPDATE.md
+*_RESULTS.md
+*_REPORT.md
+*_OPTIMIZATION.md
+*_IMPROVEMENTS.md
+*_FIXES.md
+*_FIX_SUMMARY.md
+
+# Temporary markdown files
+E2E_TEST_RESULTS*.md
+ENTITY_EXTRACTION*.md
+GLINER*.md
+MONITORING*.md
+OPTIMIZATION*.md
+PERFORMANCE*.md
+FIX*.md
+IMPLEMENTATION*.md
+PHASE_*.md
+
+# Keep only essential documentation
+!docs/
+!README.md
+!MASTER_TODO.md
 
 # Backup files
-*.backup
 *.bak
-*.old
+*.backup
 
-# ============================================
-# Test Files
-# ============================================
-
-# Test data
-tests/data/
-tests/fixtures/
-
-# Test corpus (large files)
-test_corpus/*.pdf
-test_corpus/*.docx
-test_corpus/*.jpg
-test_corpus/*.png
-test_corpus/*.mp3
-test_corpus/*.wav
-test_corpus/*.mp4
-test_corpus/*.avi
-
-# Docker volumes
-docker/volumes/
-
-# ============================================
-# Documentation Builds
-# ============================================
-
-# Documentation build artifacts
-docs/_build/
-docs/.doctrees/
-docs/.cache/
-
-# ============================================
-# Cache
-# ============================================
-
-# Cache directories
-.cache/
-__pycache__/
-*.pyc
-*.pyo
-
-# ============================================
-# Temporary
-# ============================================
-
-# Temporary files
-tmp/
-temp/
-*.tmp
-*.temp
-
-# ============================================
-# Keep These
-# ============================================
-
-# Keep these files
-!.gitignore
-!.env.example
-!.gitattributes
-!README.md
-!LICENSE
-!docs/
+# OS
+Thumbs.db
+.DS_Store
