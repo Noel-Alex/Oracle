@@ -5,7 +5,7 @@ This module implements high-performance embedding generation for the ingestion p
 with comprehensive error handling, progress tracking, and GPU resource management.
 
 Key Features:
-- infinity-emb integration for embedding generation
+- TEI (Text Embeddings Inference) integration for embedding generation
 - Async batching with configurable batch size
 - GPU mutex integration for resource management
 - Qdrant writer for vector storage
@@ -23,6 +23,8 @@ from enum import Enum
 from functools import lru_cache
 from typing import Optional, Dict, Any, List, Callable, Tuple
 import structlog
+import httpx
+import uuid
 
 logger = structlog.get_logger()
 
@@ -125,7 +127,7 @@ class EmbeddingWorker:
     High-performance embedding worker with GPU resource management.
     
     Features:
-    - infinity-emb integration for embedding generation
+    - TEI (Text Embeddings Inference) integration for embedding generation
     - Async batching with configurable batch size
     - GPU mutex integration for resource management
     - Qdrant writer for vector storage
@@ -136,7 +138,7 @@ class EmbeddingWorker:
     
     def __init__(
         self,
-        model_name: str = "jina-embeddings-v5-text-small",
+        model_name: str = "jinaai/jina-embeddings-v5-text-small-retrieval",
         embedding_dim: int = DEFAULT_EMBEDDING_DIM,
         batch_size: int = DEFAULT_BATCH_SIZE,
         max_retries: int = DEFAULT_MAX_RETRIES,
@@ -144,8 +146,9 @@ class EmbeddingWorker:
         timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
         rate_limit_per_second: int = DEFAULT_RATE_LIMIT_PER_SECOND,
         gpu_mutex: Optional[Any] = None,
-        qdrant_client: Optional[Any] = None,
+        qdrant_url: str = "http://localhost:16333",
         qdrant_collection: str = "oracle_embeddings",
+        tei_url: str = "http://localhost:7997",
     ):
         """
         Initialize embedding worker.
@@ -159,8 +162,9 @@ class EmbeddingWorker:
             timeout_seconds: Timeout for embedding operations
             rate_limit_per_second: Rate limit for embedding generation
             gpu_mutex: GPU mutex for resource management
-            qdrant_client: Qdrant client for vector storage
+            qdrant_url: URL of the Qdrant server
             qdrant_collection: Qdrant collection name
+            tei_url: URL of the TEI server
         """
         self.model_name = model_name
         self.embedding_dim = embedding_dim
@@ -170,11 +174,12 @@ class EmbeddingWorker:
         self.timeout_seconds = timeout_seconds
         self.rate_limit_per_second = rate_limit_per_second
         self.gpu_mutex = gpu_mutex
-        self.qdrant_client = qdrant_client
+        self.qdrant_url = qdrant_url.rstrip('/')
         self.qdrant_collection = qdrant_collection
+        self.tei_url = tei_url.rstrip('/')
         
-        # Check infinity-emb availability
-        self._infinity_available = self._check_infinity()
+        # Check TEI availability
+        self._tei_available = self._check_tei()
         self._qdrant_available = self._check_qdrant()
         
         # Statistics
@@ -189,29 +194,30 @@ class EmbeddingWorker:
             model_name=model_name,
             embedding_dim=embedding_dim,
             batch_size=batch_size,
-            infinity_available=self._infinity_available,
+            tei_url=tei_url,
+            tei_available=self._tei_available,
+            qdrant_url=qdrant_url,
             qdrant_available=self._qdrant_available,
+            qdrant_collection=qdrant_collection,
             rate_limit_per_second=rate_limit_per_second,
         )
     
-    def _check_infinity(self) -> bool:
-        """Check if infinity-emb is available."""
+    def _check_tei(self) -> bool:
+        """Check if TEI server is available."""
         try:
-            from infinity_emb import InfinityEmb
-            return True
-        except ImportError:
-            logger.warning("infinity_emb_not_available")
+            response = httpx.get(f"{self.tei_url}/health", timeout=5.0)
+            return response.status_code == 200
+        except Exception as e:
+            logger.warning("tei_not_available", error=str(e))
             return False
     
     def _check_qdrant(self) -> bool:
-        """Check if Qdrant is available."""
+        """Check if Qdrant server is available."""
         try:
-            if self.qdrant_client is None:
-                logger.warning("qdrant_client_not_provided")
-                return False
-            return True
+            response = httpx.get(f"{self.qdrant_url}/", timeout=5.0)
+            return response.status_code == 200
         except Exception as e:
-            logger.warning("qdrant_check_failed", error=str(e))
+            logger.warning("qdrant_not_available", error=str(e))
             return False
     
     def cancel(self) -> None:
@@ -255,12 +261,76 @@ class EmbeddingWorker:
             except Exception as e:
                 logger.error("gpu_release_failed", error=str(e))
     
+    async def _call_tei(
+        self,
+        texts: List[str],
+    ) -> List[List[float]]:
+        """
+        Call TEI API for embedding generation.
+        
+        Args:
+            texts: List of texts to embed
+            
+        Returns:
+            List of embedding vectors
+        """
+        if not self._tei_available:
+            raise RuntimeError("TEI server not available")
+        
+        # Call TEI API
+        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+            response = await client.post(
+                f"{self.tei_url}/embeddings",
+                json={
+                    "input": texts,
+                    "model": self.model_name,
+                },
+            )
+            response.raise_for_status()
+            
+            # Extract embeddings
+            data = response.json()
+            return [item["embedding"] for item in data["data"]]
+    
+    async def embed_documents(
+        self,
+        texts: List[str],
+    ) -> List[List[float]]:
+        """
+        For ingestion — prefix each text with 'Document:'.
+        
+        Args:
+            texts: List of document texts to embed
+            
+        Returns:
+            List of embedding vectors
+        """
+        prefixed = [f"Document: {t}" for t in texts]
+        return await self._call_tei(prefixed)
+    
+    async def embed_query(
+        self,
+        query: str,
+    ) -> List[float]:
+        """
+        For agent retrieval — prefix with 'Query:'.
+        
+        Args:
+            query: Query text to embed
+            
+        Returns:
+            Embedding vector
+        """
+        prefixed = f"Query: {query}"
+        result = await self._call_tei([prefixed])
+        return result[0]
+    
     async def _generate_embedding(
         self,
         text: str,
     ) -> List[float]:
         """
-        Generate embedding for text.
+        Generate embedding for text using TEI API (legacy method).
         
         Args:
             text: Text to embed
@@ -268,22 +338,12 @@ class EmbeddingWorker:
         Returns:
             Embedding vector
         """
-        if not self._infinity_available:
-            raise RuntimeError("infinity-emb not available")
+        if not self._tei_available:
+            raise RuntimeError("TEI server not available")
         
-        # Import here to allow mocking in tests
-        from infinity_emb import InfinityEmb
-        
-        # Create infinity-emb instance
-        emb = InfinityEmb(
-            model_name_or_path=self.model_name,
-            embedding_dim=self.embedding_dim,
-        )
-        
-        # Generate embedding
-        embedding = emb.encode([text])[0].tolist()
-        
-        return embedding
+        # Use document encoding for backward compatibility
+        result = await self.embed_documents([text])
+        return result[0]
     
     async def _write_to_qdrant(
         self,
@@ -292,7 +352,7 @@ class EmbeddingWorker:
         metadata: Dict[str, Any],
     ) -> bool:
         """
-        Write embedding to Qdrant.
+        Write embedding to Qdrant using REST API.
         
         Args:
             chunk_id: Chunk identifier
@@ -307,20 +367,28 @@ class EmbeddingWorker:
             return False
         
         try:
+            # Generate UUID from chunk_id for consistent point IDs
+            point_uuid = str(uuid.uuid5(uuid.NAMESPACE_DNS, chunk_id))
+            
             # Create point
             point = {
-                "id": chunk_id,
+                "id": point_uuid,
                 "vector": embedding,
-                "payload": metadata,
+                "payload": {
+                    **metadata,
+                    "chunk_id": chunk_id,
+                },
             }
             
-            # Upsert to Qdrant
-            self.qdrant_client.upsert(
-                collection_name=self.qdrant_collection,
-                points=[point],
-            )
+            # Upsert to Qdrant using REST API
+            async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+                response = await client.put(
+                    f"{self.qdrant_url}/collections/{self.qdrant_collection}/points",
+                    json={"points": [point]},
+                )
+                response.raise_for_status()
             
-            logger.debug("qdrant_write_success", chunk_id=chunk_id)
+            logger.debug("qdrant_write_success", chunk_id=chunk_id, point_id=point_uuid)
             return True
             
         except Exception as e:
@@ -551,7 +619,10 @@ class AsyncEmbeddingPool:
         batch_size: int = DEFAULT_BATCH_SIZE,
     ) -> List[EmbeddingResult]:
         """
-        Embed multiple chunks concurrently with progress tracking.
+        Embed multiple chunks with proper GPU batching.
+        
+        This method batches texts together before calling TEI, which is critical for
+        GPU utilization. Sending one text at a time is extremely inefficient.
         
         Args:
             chunks: List of (text, chunk_id, metadata) tuples
@@ -565,6 +636,9 @@ class AsyncEmbeddingPool:
         self._current_batch = 0
         self._total_batches = 0
         self._start_time = time.time()
+        
+        # Update worker stats
+        self.worker._stats.total_chunks = len(chunks)
         
         logger.info(
             "batch_embedding_started",
@@ -582,38 +656,84 @@ class AsyncEmbeddingPool:
             batch = chunks[i:i + batch_size]
             self._current_batch += 1
             
-            # Embed batch concurrently
-            batch_results = await asyncio.gather(
-                *[self.worker.embed(text, chunk_id, metadata) for text, chunk_id, metadata in batch],
-                return_exceptions=True,
-            )
+            # Extract texts, chunk_ids, and metadata
+            texts = [text for text, chunk_id, metadata in batch]
+            chunk_ids = [chunk_id for text, chunk_id, metadata in batch]
+            metadatas = [metadata for text, chunk_id, metadata in batch]
             
-            # Handle exceptions
-            for result in batch_results:
-                if isinstance(result, Exception):
-                    logger.error("embedding_exception_in_batch", error=str(result))
-                    # Create failed result
-                    results.append(
+            # Generate embeddings for the entire batch at once
+            batch_results = []
+            try:
+                # Rate limiting
+                now = time.time()
+                time_since_last = now - self.worker._last_embedding_time
+                if time_since_last < (1.0 / self.worker.rate_limit_per_second):
+                    await asyncio.sleep((1.0 / self.worker.rate_limit_per_second) - time_since_last)
+                self.worker._last_embedding_time = time.time()
+                
+                # Acquire GPU lock
+                gpu_lock = await self.worker._acquire_gpu()
+                
+                # Generate embeddings for the entire batch
+                start_time = time.time()
+                prefixed_texts = [f"Document: {t}" for t in texts]
+                embeddings = await self.worker._call_tei(prefixed_texts)
+                embedding_time = time.time() - start_time
+                
+                # Write each embedding to Qdrant
+                for j, (embedding, chunk_id, metadata) in enumerate(zip(embeddings, chunk_ids, metadatas)):
+                    qdrant_start = time.time()
+                    qdrant_success = False
+                    if metadata is not None:
+                        qdrant_success = await self.worker._write_to_qdrant(chunk_id, embedding, metadata)
+                    qdrant_time = time.time() - qdrant_start
+                    
+                    # Update stats
+                    self.worker._stats.chunks_embedded += 1
+                    self.worker._stats.total_embeddings += 1
+                    self.worker._stats.embedding_time_seconds += embedding_time
+                    self.worker._stats.qdrant_time_seconds += qdrant_time
+                    self.worker._stats.total_time_seconds += embedding_time + qdrant_time
+                    
+                    batch_results.append(
                         EmbeddingResult(
-                            chunk_id="",
-                            embedding=[],
-                            success=False,
-                            error=str(result),
+                            chunk_id=chunk_id,
+                            embedding=embedding,
+                            success=True,
+                            embedding_time_seconds=embedding_time,
                         )
                     )
-                else:
-                    results.append(result)
-                    if result.success:
-                        self._current_chunk += 1
-                        self._total_batches += 1
+                    
+                    logger.info(
+                        "embedding_success",
+                        chunk_id=chunk_id,
+                        embedding_time_seconds=embedding_time,
+                        qdrant_time_seconds=qdrant_time,
+                    )
+                
+                self._current_chunk += len(batch)
+                self._total_batches += 1
+                
+            except Exception as e:
+                logger.error("batch_embedding_failed", batch_index=self._current_batch, error=str(e))
+                # Create failed results for all chunks in this batch
+                for chunk_id in chunk_ids:
+                    batch_results.append(
+                        EmbeddingResult(
+                            chunk_id=chunk_id,
+                            embedding=[],
+                            success=False,
+                            error=str(e),
+                        )
+                    )
             
-            # Update progress (always update for the last chunk)
-            self._current_chunk = len(results)
-            is_last_chunk = (i + batch_size) >= len(chunks)
-            if is_last_chunk:
-                self._update_progress(force=True)
-            else:
-                self._update_progress()
+            results.extend(batch_results)
+            
+            # Update progress
+            self._update_progress()
+        
+        # Final progress update (force to ensure it's called)
+        self._update_progress(force=True)
         
         logger.info(
             "batch_embedding_completed",

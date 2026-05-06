@@ -50,7 +50,7 @@ All blocking and high-priority research tasks have been completed. ORACLE is now
 - infinity-emb: ~1GB static, ~2GB peak
 - GLiNER2: ~1GB static, ~3GB peak
 - Total: ~3GB static, ~7GB peak
-- RTX 4080: 16GB VRAM (sufficient with mutex)
+- RTX 4080: 12GB VRAM (sufficient with mutex)
 
 **Priority Levels:**
 1. INGESTION_EMBEDDING (highest during ingestion)

@@ -509,28 +509,79 @@ class DocumentParser:
             return await self._parse_generic(file_path, doc_type)
     
     async def _parse_pdf(self, file_path: str) -> ParsedDocument:
-        """Parse a PDF document with fallback support."""
+        """Parse a PDF document with fallback support.
+        
+        Strategy: Try lite parse first (fast, no-ocr), fall back to docling if needed.
+        Most academic papers have embedded text and don't need OCR.
+        """
+        # Try lite parse first (fast, no-ocr mode)
+        if self._liteparse_available:
+            try:
+                logger.info("trying_lite_parse_first", file_path=file_path)
+                result = await self._parse_pdf_liteparse(file_path)
+                
+                # Check if lite parse produced meaningful content
+                if result.success and result.content and len(result.content.strip()) > 100:
+                    logger.info(
+                        "lite_parse_successful",
+                        file_path=file_path,
+                        char_count=len(result.content),
+                    )
+                    return result
+                else:
+                    logger.warning(
+                        "lite_parse_produced_insufficient_content",
+                        file_path=file_path,
+                        char_count=len(result.content) if result.content else 0,
+                    )
+                    # Fall through to docling if available
+            except Exception as e:
+                logger.warning("lite_parse_failed", file_path=file_path, error=str(e))
+                # Fall through to docling if available
+        
+        # Fall back to docling if available
         if self._docling_available:
             try:
+                logger.info("falling_back_to_docling", file_path=file_path)
                 return await self._parse_pdf_docling(file_path)
             except Exception as e:
-                logger.warning("docling_parse_failed", file_path=file_path, error=str(e))
-                if self._liteparse_available and self.use_fallback:
-                    logger.info("falling_back_to_liteparse", file_path=file_path)
-                    return await self._parse_pdf_liteparse(file_path)
-                else:
-                    raise
-        elif self._liteparse_available:
-            return await self._parse_pdf_liteparse(file_path)
+                logger.error("docling_parse_failed", file_path=file_path, error=str(e))
+                raise
         else:
             raise RuntimeError("No PDF parser available")
     
     async def _parse_pdf_docling(self, file_path: str) -> ParsedDocument:
-        """Parse PDF using Docling."""
+        """Parse PDF using Docling with picture description support."""
         try:
             from docling.document_converter import DocumentConverter
+            from docling.datamodel import asr_model_specs
+            from docling.datamodel.base_models import InputFormat
+            from docling.datamodel.pipeline_options import (
+                AsrPipelineOptions, PdfPipelineOptions, smolvlm_picture_description
+            )
+            from docling.document_converter import AudioFormatOption, PdfFormatOption
+            from docling.pipeline.asr_pipeline import AsrPipeline
             
-            converter = DocumentConverter()
+            # Build converter with ASR and picture description options
+            asr_options = AsrPipelineOptions()
+            asr_options.asr_options = asr_model_specs.WHISPER_TURBO
+            
+            pdf_options = PdfPipelineOptions()
+            pdf_options.do_picture_description = True
+            pdf_options.picture_description_options = smolvlm_picture_description
+            
+            converter = DocumentConverter(
+                format_options={
+                    InputFormat.AUDIO: AudioFormatOption(
+                        pipeline_cls=AsrPipeline,
+                        pipeline_options=asr_options,
+                    ),
+                    InputFormat.PDF: PdfFormatOption(
+                        pipeline_options=pdf_options,
+                    ),
+                }
+            )
+            
             result = converter.convert(file_path)
             
             content = result.document.export_to_markdown()
@@ -768,28 +819,179 @@ class DocumentParser:
             raise
     
     async def _parse_generic(self, file_path: str, doc_type: DocumentType) -> ParsedDocument:
-        """Parse a generic document (placeholder for future implementation)."""
-        logger.warning(
-            "generic_parse_not_implemented",
-            file_path=file_path,
-            doc_type=doc_type.value,
-        )
+        """
+        Parse a generic document (audio, video, or image).
         
-        metadata = DocumentMetadata(
-            file_path=file_path,
-            file_type=doc_type,
-            file_size=Path(file_path).stat().st_size,
-        )
-        
-        return ParsedDocument(
-            metadata=metadata,
-            content="",
-            pages=[],
-            images=[],
-            tables=[],
-            success=False,
-            error=f"Parser not implemented for {doc_type.value}",
-        )
+        Uses Docling's native support for:
+        - Audio files (MP3, WAV, FLAC, M4A) via ASR pipeline with Whisper Turbo
+        - Video files (MP4, MOV, AVI) via ASR pipeline (audio extracted automatically)
+        - Images via OCR and picture description with SmolVLM
+        """
+        try:
+            from docling.document_converter import DocumentConverter
+            from docling.datamodel import asr_model_specs
+            from docling.datamodel.base_models import InputFormat
+            from docling.datamodel.pipeline_options import (
+                AsrPipelineOptions, PdfPipelineOptions, smolvlm_picture_description
+            )
+            from docling.document_converter import AudioFormatOption, PdfFormatOption
+            from docling.pipeline.asr_pipeline import AsrPipeline
+            
+            # Build converter with ASR and picture description options
+            asr_options = AsrPipelineOptions()
+            asr_options.asr_options = asr_model_specs.WHISPER_TURBO
+            
+            pdf_options = PdfPipelineOptions()
+            pdf_options.do_picture_description = True
+            pdf_options.picture_description_options = smolvlm_picture_description
+            
+            converter = DocumentConverter(
+                format_options={
+                    InputFormat.AUDIO: AudioFormatOption(
+                        pipeline_cls=AsrPipeline,
+                        pipeline_options=asr_options,
+                    ),
+                    InputFormat.PDF: PdfFormatOption(
+                        pipeline_options=pdf_options,
+                    ),
+                }
+            )
+            
+            logger.info(
+                "parsing_with_docling",
+                file_path=file_path,
+                doc_type=doc_type.value,
+            )
+            
+            result = converter.convert(file_path)
+            
+            # Check result structure
+            logger.debug(
+                "docling_result_structure",
+                result_type=type(result).__name__,
+                has_document=hasattr(result, 'document'),
+                document_type=type(result.document).__name__ if hasattr(result, 'document') else None,
+            )
+            
+            # Handle different result structures
+            if not hasattr(result, 'document'):
+                logger.error(
+                    "docling_result_missing_document",
+                    file_path=file_path,
+                    result_type=type(result).__name__,
+                    result=str(result),
+                )
+                return ParsedDocument(
+                    metadata=DocumentMetadata(
+                        file_path=file_path,
+                        file_type=doc_type,
+                        file_size=Path(file_path).stat().st_size,
+                    ),
+                    content="",
+                    pages=[],
+                    images=[],
+                    tables=[],
+                    success=False,
+                    error="Result missing document attribute",
+                )
+            
+            # Check if document has export_to_markdown
+            if not hasattr(result.document, 'export_to_markdown'):
+                logger.error(
+                    "docling_document_missing_export",
+                    file_path=file_path,
+                    document_type=type(result.document).__name__,
+                    document=str(result.document),
+                )
+                return ParsedDocument(
+                    metadata=DocumentMetadata(
+                        file_path=file_path,
+                        file_type=doc_type,
+                        file_size=Path(file_path).stat().st_size,
+                    ),
+                    content="",
+                    pages=[],
+                    images=[],
+                    tables=[],
+                    success=False,
+                    error="Document missing export_to_markdown method",
+                )
+            
+            content = result.document.export_to_markdown()
+            
+            # Extract pages (for images) or segments (for audio/video)
+            pages = []
+            if result.document.pages:
+                for i, page in enumerate(result.document.pages):
+                    if self.max_pages and i >= self.max_pages:
+                        logger.warning(
+                            "max_pages_reached",
+                            file_path=file_path,
+                            max_pages=self.max_pages,
+                        )
+                        break
+                    
+                    # Check if page has export_to_markdown
+                    if not hasattr(page, 'export_to_markdown'):
+                        logger.warning(
+                            "page_missing_export_method",
+                            file_path=file_path,
+                            page_index=i,
+                            page_type=type(page).__name__,
+                        )
+                        continue
+                    
+                    page_text = page.export_to_markdown()
+                    pages.append(page_text)
+            else:
+                # For audio/video, treat entire content as one "page"
+                pages = [content]
+            
+            metadata = DocumentMetadata(
+                file_path=file_path,
+                file_type=doc_type,
+                file_size=Path(file_path).stat().st_size,
+                page_count=len(pages),
+                word_count=len(content.split()),
+                char_count=len(content),
+            )
+            
+            logger.info(
+                "generic_parsed_docling",
+                file_path=file_path,
+                doc_type=doc_type.value,
+                content_length=len(content),
+                page_count=len(pages),
+            )
+            
+            return ParsedDocument(
+                metadata=metadata,
+                content=content,
+                pages=pages,
+                images=[],
+                tables=[],
+                success=True,
+            )
+        except Exception as e:
+            logger.error(
+                "docling_generic_parse_failed",
+                file_path=file_path,
+                doc_type=doc_type.value,
+                error=str(e),
+            )
+            return ParsedDocument(
+                metadata=DocumentMetadata(
+                    file_path=file_path,
+                    file_type=doc_type,
+                    file_size=Path(file_path).stat().st_size,
+                ),
+                content="",
+                pages=[],
+                images=[],
+                tables=[],
+                success=False,
+                error=str(e),
+            )
 
 
 class AsyncParserPool:

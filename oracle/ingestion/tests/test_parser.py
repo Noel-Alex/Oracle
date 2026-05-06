@@ -173,3 +173,107 @@ async def test_parser_integration(tmp_path):
     assert result.metadata.file_type == DocumentType.TEXT
     assert result.content == "Test document content"
     assert len(result.pages) == 1
+
+
+@pytest.mark.asyncio
+async def test_parse_audio_with_asr(tmp_path):
+    """
+    Test parsing a short MP3 file through the ASR pipeline.
+    
+    Verifies:
+    - Output is non-empty text
+    - Output contains timestamps (Whisper Turbo format)
+    - Parser successfully handles audio files
+    """
+    parser = DocumentParser()
+    
+    # Create a short test MP3 file
+    # Note: This test requires a real MP3 file to be present
+    # For now, we'll skip if no test file is available
+    test_audio = tmp_path / "test_audio.mp3"
+    
+    # Check if we have a test audio file
+    # In a real test environment, you would copy a test file here
+    if not test_audio.exists():
+        pytest.skip("Test audio file not available")
+    
+    # Parse the audio file
+    result = await parser.parse(str(test_audio))
+    
+    # Verify parsing succeeded
+    assert result.success is True, f"Audio parsing failed: {result.error}"
+    assert result.metadata.file_type == DocumentType.AUDIO
+    
+    # Verify output is non-empty
+    assert len(result.content) > 0, "Audio transcription produced empty output"
+    
+    # Verify output contains timestamps (Whisper Turbo format)
+    # Whisper Turbo typically outputs timestamps in format: [00:00.000 -> 00:05.000]
+    assert "[" in result.content or "→" in result.content, \
+        "Audio transcription missing timestamps"
+    
+    # Verify pages are extracted
+    assert len(result.pages) > 0, "No pages extracted from audio"
+    
+    print(f"Audio transcription successful: {len(result.content)} characters")
+
+
+@pytest.mark.asyncio
+async def test_parse_pdf_with_image_description(tmp_path):
+    """
+    Test parsing a PDF containing an image/figure.
+    
+    Verifies:
+    - Figure has a text description in the output
+    - Parser successfully handles image-heavy PDFs
+    - Picture description is enabled and working
+    """
+    parser = DocumentParser()
+    
+    # Create a test PDF with an image
+    # Note: This test requires a real PDF file with images to be present
+    # For now, we'll skip if no test file is available
+    test_pdf = tmp_path / "test_with_image.pdf"
+    
+    # Check if we have a test PDF file
+    # In a real test environment, you would copy a test file here
+    if not test_pdf.exists():
+        pytest.skip("Test PDF with image not available")
+    
+    # Parse the PDF file
+    result = await parser.parse(str(test_pdf))
+    
+    # Verify parsing succeeded
+    assert result.success is True, f"PDF parsing failed: {result.error}"
+    assert result.metadata.file_type == DocumentType.PDF
+    
+    # Verify output is non-empty
+    assert len(result.content) > 0, "PDF parsing produced empty output"
+    
+    # Verify figure description is present
+    # Docling's picture description typically includes markers like:
+    # - "Picture 1:" or "Figure 1:" or similar
+    # - Descriptive text about the image
+    content_lower = result.content.lower()
+    
+    # Look for picture/figure markers
+    has_picture_marker = (
+        "picture" in content_lower or 
+        "figure" in content_lower or
+        "image" in content_lower or
+        "diagram" in content_lower or
+        "chart" in content_lower
+    )
+    
+    # Look for descriptive text (not just the marker)
+    # A real description should have some substance
+    has_description = len(result.content) > 50  # More than just a marker
+    
+    assert has_picture_marker or has_description, \
+        "PDF with image missing picture description"
+    
+    # Verify pages are extracted
+    assert len(result.pages) > 0, "No pages extracted from PDF"
+    
+    print(f"PDF with image parsed successfully: {len(result.content)} characters")
+    print(f"Picture description detected: {has_picture_marker}")

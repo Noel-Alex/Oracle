@@ -307,7 +307,7 @@ async def call_llm(prompt, model):
 - **Available:** 16GB
 - **Headroom:** ~9GB
 
-**Conclusion:** 16GB VRAM is sufficient with GPU mutex.
+**Conclusion:** 12GB VRAM is sufficient with GPU mutex.
 
 ## Implementation Strategy
 

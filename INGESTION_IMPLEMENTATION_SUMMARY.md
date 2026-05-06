@@ -58,7 +58,7 @@ This document summarizes the production-grade implementation of the ORACLE inges
 - **File**: `oracle/ingestion/entity_extraction.py`
 - **Tests**: 28 tests, 100% pass rate, 82% coverage
 - **Key Features**:
-  - Named Entity Recognition (NER) using spaCy
+  - Named Entity Recognition (NER) using GLiNER2
   - Custom entity extraction rules
   - Entity deduplication and normalization
   - Smart entity type detection
@@ -201,7 +201,7 @@ The ingestion pipeline follows a modular, production-ready architecture:
 
 ### Stage 5: Entity Extraction (15% weight)
 - Extracts named entities from chunks
-- Uses spaCy for NER
+- Uses GLiNER2 for NER
 - Supports custom entity types and rules
 - Handles entity deduplication and normalization
 

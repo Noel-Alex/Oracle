@@ -64,7 +64,7 @@ class TestEntity:
         entity_dict = entity.to_dict()
         
         assert entity_dict['text'] == "John Doe"
-        assert entity_dict['entity_type'] == "PERSON"
+        assert entity_dict['entity_type'] == "person"
         assert entity_dict['start_position'] == 0
         assert entity_dict['end_position'] == 8
         assert entity_dict['confidence'] == 0.95
@@ -185,7 +185,7 @@ class TestEntityExtractionWorker:
     def test_worker_initialization(self):
         """Test worker initialization."""
         worker = EntityExtractionWorker(
-            model_name="en_core_web_sm",
+            model_name="gliner-base",
             min_confidence=0.5,
             batch_size=32,
             max_retries=3,
@@ -195,7 +195,7 @@ class TestEntityExtractionWorker:
             enable_deduplication=True,
         )
         
-        assert worker.model_name == "en_core_web_sm"
+        assert worker.model_name == "gliner-base"
         assert worker.min_confidence == 0.5
         assert worker.batch_size == 32
         assert worker.max_retries == 3
@@ -249,11 +249,11 @@ class TestEntityExtractionWorker:
             await worker.extract("Test text", "chunk_1")
     
     @pytest.mark.asyncio
-    async def test_extract_with_mock_spacy(self):
-        """Test entity extraction with mocked spaCy."""
+    async def test_extract_with_mock_gliner(self):
+        """Test entity extraction with mocked GLiNER2."""
         worker = EntityExtractionWorker()
         
-        # Mock spaCy
+        # Mock GLiNER2
         with patch.object(worker, '_extract_entities', return_value=[
             Entity(
                 text="John Doe",
@@ -307,7 +307,7 @@ class TestEntityExtractionWorker:
         """Test entity extraction timeout."""
         worker = EntityExtractionWorker(timeout_seconds=0.1)
         
-        # Mock spaCy to take too long
+        # Mock GLiNER2 to take too long
         async def slow_extract(text, chunk_id):
             await asyncio.sleep(1.0)
             return []
@@ -321,7 +321,7 @@ class TestEntityExtractionWorker:
         """Test that entity extraction updates statistics."""
         worker = EntityExtractionWorker()
         
-        # Mock spaCy
+        # Mock GLiNER2
         with patch.object(worker, '_extract_entities', return_value=[
             Entity(
                 text="John Doe",
@@ -362,7 +362,7 @@ class TestAsyncEntityExtractionPool:
         """Test extracting entities from a single chunk."""
         pool = AsyncEntityExtractionPool(max_workers=2)
         
-        # Mock spaCy
+        # Mock GLiNER2
         with patch.object(pool.worker, '_extract_entities', return_value=[
             Entity(
                 text="John Doe",
@@ -389,7 +389,7 @@ class TestAsyncEntityExtractionPool:
             ("Test text 3", "chunk_3"),
         ]
         
-        # Mock spaCy
+        # Mock GLiNER2
         with patch.object(pool.worker, '_extract_entities', return_value=[
             Entity(
                 text="John Doe",
@@ -427,7 +427,7 @@ class TestAsyncEntityExtractionPool:
             ("Test text 3", "chunk_3"),
         ]
         
-        # Mock spaCy
+        # Mock GLiNER2
         with patch.object(pool.worker, '_extract_entities', return_value=[
             Entity(
                 text="John Doe",
@@ -478,7 +478,7 @@ class TestAsyncEntityExtractionPool:
     async def test_context_manager(self):
         """Test using pool as context manager."""
         async with AsyncEntityExtractionPool(max_workers=2) as pool:
-            # Mock spaCy
+            # Mock GLiNER2
             with patch.object(pool.worker, '_extract_entities', return_value=[
                 Entity(
                     text="John Doe",
@@ -501,7 +501,7 @@ class TestEntityExtractionEdgeCases:
         """Test extracting entities from very long text."""
         worker = EntityExtractionWorker()
         
-        # Mock spaCy
+        # Mock GLiNER2
         with patch.object(worker, '_extract_entities', return_value=[]):
             # Create very long text
             text = "This is a test. " * 10000
@@ -515,7 +515,7 @@ class TestEntityExtractionEdgeCases:
         """Test extracting entities from text with special characters."""
         worker = EntityExtractionWorker()
         
-        # Mock spaCy
+        # Mock GLiNER2
         with patch.object(worker, '_extract_entities', return_value=[]):
             text = "Test with émojis 🎉 and spëcial çhars & symbols @#$%"
             
@@ -551,7 +551,7 @@ class TestEntityExtractionPerformance:
         for i in range(50):
             chunks.append((f"Test text {i}", f"chunk_{i}"))
         
-        # Mock spaCy
+        # Mock GLiNER2
         with patch.object(pool.worker, '_extract_entities', return_value=[]):
             start_time = time.time()
             results = await pool.extract_batch(chunks, batch_size=10)
@@ -566,7 +566,7 @@ class TestEntityExtractionPerformance:
         """Test memory efficiency with many entities."""
         worker = EntityExtractionWorker()
         
-        # Mock spaCy to return many entities
+        # Mock GLiNER2 to return many entities
         entities = []
         for i in range(100):
             entities.append(
@@ -609,25 +609,29 @@ class TestEntityExtractionIntegration:
                 f"chunk_{i}",
             ))
         
-        # Mock spaCy
-        with patch.object(pool.worker, '_extract_entities', return_value=[
-            Entity(
-                text="John Doe",
-                entity_type=EntityType.PERSON,
-                start_position=0,
-                end_position=8,
-                confidence=0.95,
-                chunk_id="chunk_1",
-            ),
-            Entity(
-                text="Acme Corp",
-                entity_type=EntityType.ORGANIZATION,
-                start_position=20,
-                end_position=29,
-                confidence=0.95,
-                chunk_id="chunk_1",
-            ),
-        ]):
+        # Mock GLiNER2 to return 2 entities per chunk
+        def mock_extract_entities(text, chunk_id):
+            return [
+                Entity(
+                    text="John Doe",
+                    entity_type=EntityType.PERSON,
+                    start_position=0,
+                    end_position=8,
+                    confidence=0.95,
+                    chunk_id=chunk_id,
+                ),
+                Entity(
+                    text="Acme Corp",
+                    entity_type=EntityType.ORGANIZATION,
+                    start_position=20,
+                    end_position=29,
+                    confidence=0.95,
+                    chunk_id=chunk_id,
+                ),
+            ]
+        
+        # Mock the _extract_entities method on the worker
+        with patch.object(pool.worker, '_extract_entities', side_effect=mock_extract_entities):
             results = await pool.extract_batch(chunks, batch_size=5)
             
             # Check results

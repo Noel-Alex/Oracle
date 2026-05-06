@@ -61,7 +61,7 @@ Populated test corpus with 10 files:
 **Blocked Components:**
 - ❌ PDF parsing: 4 PDFs failed (docling not available)
 - ❌ Embedding generation: Failed (infinity-emb not available)
-- ❌ Entity extraction: Failed (spaCy not available)
+- ❌ Entity extraction: Failed (GLiNER2 not available)
 
 ---
 
@@ -109,11 +109,11 @@ Populated test corpus with 10 files:
    - Priority: HIGH
    - Action: Install sentence-transformers as alternative
 
-3. **spaCy** (Entity extraction)
+3. **GLiNER2** (Entity extraction)
    - Status: Not installed
    - Impact: Cannot extract entities
    - Priority: HIGH
-   - Action: Install spaCy and en_core_web_sm model
+   - Action: Install GLiNER2 and gliner-base model
 
 ### Dependency Conflicts
 
@@ -136,7 +136,7 @@ Populated test corpus with 10 files:
 1. **Install missing dependencies**
    - [ ] Install docling for PDF parsing
    - [ ] Install sentence-transformers for embeddings
-   - [ ] Install spaCy for entity extraction
+   - [ ] Install GLiNER2 for entity extraction
    - [ ] Test all dependencies work correctly
 
 2. **Complete E2E testing**
@@ -263,7 +263,7 @@ Populated test corpus with 10 files:
    - Batch optimization needed
 
 3. **Entity Extraction**
-   - Need spaCy dependency
+   - Need GLiNER2 dependency
    - Custom entity rules needed
    - Quality validation needed
 

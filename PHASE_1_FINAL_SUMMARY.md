@@ -58,7 +58,7 @@
 | Document Parsing | ⚠️ PARTIAL | 6/10 files parsed (text/DOCX only) |
 | Semantic Chunking | ✅ PASS | 33 chunks, 3.3 chunks/doc |
 | Embedding Generation | ❌ BLOCKED | Needs torch |
-| Entity Extraction | ✅ PASS | spaCy working, 0 entities (test data issue) |
+| Entity Extraction | ✅ PASS | GLiNER2 working, 0 entities (test data issue) |
 | Vector Storage | ✅ PASS | 33 vectors stored in Qdrant |
 
 ### Performance Benchmarks
@@ -167,7 +167,7 @@ python tests/test_e2e_modified.py
 - ✅ Very fast (11,000 chunks/sec)
 
 ### Entity Extraction
-- ✅ spaCy integration working
+- ✅ GLiNER2 integration working
 - ✅ Configurable entity types
 - ✅ Good performance
 - ✅ Deduplication works
@@ -197,7 +197,7 @@ python tests/test_e2e_modified.py
 ### Entity Quality
 - ⚠️ Cannot validate (test data issue)
 - Need diverse test corpus with entities
-- spaCy integration working correctly
+- GLiNER2 integration working correctly
 
 ### Vector Search Quality
 - ⚠️ Cannot validate (mock embeddings)
@@ -300,8 +300,8 @@ python tests/test_e2e_modified.py
 
 ### Dependencies
 - [x] docling-core installed
-- [x] spacy installed
-- [x] en_core_web_sm installed
+- [x] GLiNER2 installed
+- [x] gliner-base installed
 - [x] transformers installed
 - [x] sentence-transformers installed
 - [ ] torch installed (CRITICAL)

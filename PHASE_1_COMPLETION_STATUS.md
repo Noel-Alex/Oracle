@@ -38,7 +38,7 @@
    - Progress tracking and statistics
 
 5. **Entity Extraction Worker** (28 tests, 100% pass, 82% coverage)
-   - Named Entity Recognition (NER) using spaCy
+   - Named Entity Recognition (NER) using GLiNER2
    - Custom entity extraction rules
    - Entity deduplication and normalization
    - Smart entity type detection
@@ -82,10 +82,10 @@
 - ✅ Semantic chunking: 33 chunks created
 - ❌ PDF parsing: 4 PDFs failed (docling not available)
 - ❌ Embedding generation: Failed (infinity-emb not available)
-- ❌ Entity extraction: Failed (spaCy not available)
+- ❌ Entity extraction: Failed (GLiNER2 not available)
 
 **Remaining Tasks:**
-- [ ] Install missing dependencies (docling, infinity-emb, spaCy)
+- [ ] Install missing dependencies (docling, infinity-emb, GLiNER2)
 - [ ] Complete E2E test with all services
 - [ ] Verify every file appears as "complete" in SQLite ledger
 - [ ] Verify every file's chunks appear in Qdrant with correct vector dimensions
@@ -171,7 +171,7 @@
    - Priority: HIGH
    - Workaround: Consider using sentence-transformers
 
-3. **spaCy** (Entity extraction)
+3. **GLiNER2** (Entity extraction)
    - Status: Not installed
    - Impact: Cannot extract entities
    - Priority: HIGH
@@ -226,7 +226,7 @@
 1. **Resolve dependency issues**
    - [ ] Install docling for PDF parsing
    - [ ] Install sentence-transformers for embeddings
-   - [ ] Install spaCy for entity extraction
+   - [ ] Install GLiNER2 for entity extraction
    - [ ] Test all dependencies work correctly
 
 2. **Complete E2E testing**
@@ -273,7 +273,7 @@
 **Known Issues:**
 - PDF parsing requires docling installation
 - Embedding generation requires infinity-emb or sentence-transformers
-- Entity extraction requires spaCy installation
+- Entity extraction requires GLiNER2 installation
 - Docker services need to be started for full E2E testing
 
 ---

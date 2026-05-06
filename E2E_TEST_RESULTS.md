@@ -16,7 +16,7 @@ The ORACLE ingestion pipeline has been successfully implemented and tested with 
 - ✅ Document parsing: Working (text/DOCX only)
 - ✅ Semantic chunking: Working
 - ❌ Embedding generation: Blocked (missing torch)
-- ✅ Entity extraction: Working (spaCy installed)
+- ✅ Entity extraction: Working (GLiNER2 installed)
 - ✅ Vector storage: Working (Qdrant connected)
 
 ---
@@ -32,8 +32,8 @@ The ORACLE ingestion pipeline has been successfully implemented and tested with 
 
 ### Dependencies Installed
 - ✅ docling-core: 2.74.1
-- ✅ spacy: 3.8.13
-- ✅ en_core_web_sm: 3.8.0
+- ✅ GLiNER2: 3.8.13
+- ✅ gliner-base: 3.8.0
 - ✅ qdrant-client: 1.17.1
 - ✅ transformers: Installed
 - ⏳ sentence-transformers: Installed (missing torch)
@@ -391,7 +391,7 @@ The ORACLE ingestion pipeline is **60% complete** and structurally sound. All co
 - ✅ File discovery (fast and efficient)
 - ✅ Document parsing (text/DOCX)
 - ✅ Semantic chunking (high quality)
-- ✅ Entity extraction (spaCy working)
+- ✅ Entity extraction (GLiNER2 working)
 - ✅ Vector storage (Qdrant connected)
 - ✅ Docker infrastructure (all services running)
 

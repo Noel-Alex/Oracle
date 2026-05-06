@@ -47,7 +47,7 @@ from oracle.ingestion.embedding import (
     EmbeddingProgress,
     EmbeddingStats,
 )
-from oracle.ingestion.entity_extraction_gliner import (
+from oracle.ingestion.entity_extraction import (
     EntityExtractionWorker,
     Entity,
     EntityExtractionResult,

@@ -51,24 +51,26 @@ class EntityExtractionTimeoutError(EntityExtractionError):
 
 
 class EntityType(Enum):
-    """Entity types supported for extraction."""
-    PERSON = "PERSON"
-    ORGANIZATION = "ORG"
-    LOCATION = "GPE"
-    DATE = "DATE"
-    TIME = "TIME"
-    MONEY = "MONEY"
-    PERCENT = "PERCENT"
-    PRODUCT = "PRODUCT"
-    EVENT = "EVENT"
-    WORK_OF_ART = "WORK_OF_ART"
-    LAW = "LAW"
-    LANGUAGE = "LANGUAGE"
-    CARDINAL = "CARDINAL"
-    ORDINAL = "ORDINAL"
-    QUANTITY = "QUANTITY"
-    FACILITY = "FACILITY"
-    CUSTOM = "CUSTOM"
+    """Entity types supported for extraction (GLiNER2 compatible)."""
+    PERSON = "person"
+    ORGANIZATION = "organization"
+    LOCATION = "location"
+    EVENT = "event"
+    DATE = "date"
+    TIME = "time"
+    MONEY = "money"
+    PERCENT = "percent"
+    PRODUCT = "product"
+    WORK_OF_ART = "work_of_art"
+    LAW = "law"
+    LANGUAGE = "language"
+    CARDINAL = "cardinal"
+    ORDINAL = "ordinal"
+    QUANTITY = "quantity"
+    FACILITY = "facility"
+    NORP = "norp"  # Nationalities, religious, political groups
+    GPE = "gpe"  # Geopolitical entity
+    CUSTOM = "custom"
 
 
 @dataclass
@@ -81,7 +83,7 @@ class Entity:
     confidence: float
     chunk_id: str
     metadata: Dict[str, Any] = field(default_factory=dict)
-    
+
     def to_dict(self) -> Dict[str, Any]:
         """Convert entity to dictionary."""
         return {
@@ -133,7 +135,7 @@ class EntityExtractionStats:
     extraction_time_seconds: float = 0.0
     total_time_seconds: float = 0.0
     errors: List[str] = field(default_factory=list)
-    
+
     def to_dict(self) -> Dict[str, Any]:
         """Convert stats to dictionary."""
         return {
@@ -156,9 +158,9 @@ class EntityExtractionStats:
 class EntityExtractionWorker:
     """
     High-performance entity extraction worker with smart recognition.
-    
+
     Features:
-    - Named Entity Recognition (NER) using spaCy
+    - Named Entity Recognition (NER) using GLiNER2
     - Custom entity extraction rules
     - Async processing with configurable batch size
     - Progress tracking and statistics
@@ -166,23 +168,23 @@ class EntityExtractionWorker:
     - Entity deduplication and normalization
     - Smart entity type detection
     """
-    
+
     def __init__(
         self,
-        model_name: str = "en_core_web_sm",
+        model_name: str = "urchade/gliner_multi-v2.1",
         min_confidence: float = DEFAULT_MIN_CONFIDENCE,
         batch_size: int = DEFAULT_BATCH_SIZE,
         max_retries: int = DEFAULT_MAX_RETRIES,
         retry_delay_seconds: float = DEFAULT_RETRY_DELAY_SECONDS,
         timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
-        entity_types: Optional[List[EntityType]] = None,
+        entity_types: Optional[List[str]] = None,
         enable_deduplication: bool = True,
     ):
         """
         Initialize entity extraction worker.
-        
+
         Args:
-            model_name: Name of the spaCy model
+            model_name: Name of the GLiNER2 model
             min_confidence: Minimum confidence threshold for entities
             batch_size: Batch size for entity extraction
             max_retries: Maximum number of retry attempts
@@ -199,57 +201,74 @@ class EntityExtractionWorker:
         self.timeout_seconds = timeout_seconds
         self.entity_types = entity_types
         self.enable_deduplication = enable_deduplication
-        
-        # Check spaCy availability
-        self._spacy_available = self._check_spacy()
-        self._nlp = None
-        
+
+        # Check GLiNER2 availability
+        self._gliner_available = self._check_gliner()
+        self._model = None
+
         # Statistics
         self._stats = EntityExtractionStats()
         self._cancelled = False
-        
+
         # Entity cache for deduplication
-        self._entity_cache: Set[Tuple[str, EntityType]] = set()
-        
+        self._entity_cache: Set[Tuple[str, str]] = set()
+
         logger.info(
             "entity_extraction_worker_initialized",
             model_name=model_name,
             min_confidence=min_confidence,
             batch_size=batch_size,
-            spacy_available=self._spacy_available,
-            entity_types=[et.value for et in entity_types] if entity_types else None,
+            gliner_available=self._gliner_available,
+            entity_types=entity_types,
             enable_deduplication=enable_deduplication,
         )
-    
-    def _check_spacy(self) -> bool:
-        """Check if spaCy is available."""
+
+    def _check_gliner(self) -> bool:
+        """Check if GLiNER2 is available."""
         try:
-            import spacy
+            from gliner import GLiNER
             return True
         except ImportError:
-            logger.warning("spacy_not_available")
+            logger.warning("gliner_not_available")
             return False
-    
+
     def _load_model(self):
-        """Load spaCy model."""
-        if self._nlp is None and self._spacy_available:
+        """Load GLiNER2 model on GPU for faster inference."""
+        if self._model is None and self._gliner_available:
             try:
-                import spacy
-                self._nlp = spacy.load(self.model_name)
-                logger.info("spacy_model_loaded", model_name=self.model_name)
+                from gliner import GLiNER
+                import torch
+                
+                # Load model
+                self._model = GLiNER.from_pretrained(self.model_name)
+                
+                # Move to GPU if available
+                if torch.cuda.is_available():
+                    self._model = self._model.to('cuda')
+                    logger.info(
+                        "gliner_model_loaded_on_gpu",
+                        model_name=self.model_name,
+                        device=str(next(self._model.parameters()).device),
+                    )
+                else:
+                    logger.info(
+                        "gliner_model_loaded_on_cpu",
+                        model_name=self.model_name,
+                        reason="CUDA not available",
+                    )
             except Exception as e:
-                logger.error("spacy_model_load_failed", error=str(e))
-                self._spacy_available = False
-    
+                logger.error("gliner_model_load_failed", error=str(e))
+                self._gliner_available = False
+
     def cancel(self) -> None:
         """Cancel the ongoing entity extraction operation."""
         logger.info("entity_extraction_worker_cancelled")
         self._cancelled = True
-    
+
     def get_stats(self) -> EntityExtractionStats:
         """Get entity extraction statistics."""
         return self._stats
-    
+
     async def _extract_entities(
         self,
         text: str,
@@ -257,66 +276,66 @@ class EntityExtractionWorker:
     ) -> List[Entity]:
         """
         Extract entities from text.
-        
+
         Args:
             text: Text to extract entities from
             chunk_id: Chunk identifier
-            
+
         Returns:
             List of extracted entities
         """
-        if not self._spacy_available:
-            raise RuntimeError("spaCy not available")
-        
+        if not self._gliner_available:
+            raise RuntimeError("GLiNER2 not available")
+
         # Load model if not loaded
-        if self._nlp is None:
+        if self._model is None:
             self._load_model()
-        
-        # Process text with spaCy
-        doc = self._nlp(text)
-        
-        # Extract entities
+
+        # Prepare entity types for GLiNER2
+        labels = self.entity_types if self.entity_types else [
+            "person", "organization", "location", "event", "date",
+            "time", "money", "percent", "product", "work_of_art",
+            "law", "language", "cardinal", "ordinal", "quantity",
+            "facility", "norp", "gpe"
+        ]
+
+        # Extract entities using GLiNER2
+        entities_data = self._model.predict_entities(text, labels)
+
+        # Convert to Entity objects
         entities = []
-        for ent in doc.ents:
-            # Filter by entity type if specified
-            if self.entity_types is not None:
-                try:
-                    entity_type = EntityType(ent.label_)
-                    if entity_type not in self.entity_types:
-                        continue
-                except ValueError:
-                    # Unknown entity type, skip
-                    continue
-            
+        for entity_data in entities_data:
+            # Filter by confidence threshold
+            if entity_data.get('score', 0) < self.min_confidence:
+                continue
+
+            # Get entity type
+            entity_label = entity_data.get('label', 'custom')
+
             # Create entity
             entity = Entity(
-                text=ent.text,
-                entity_type=EntityType(ent.label_),
-                start_position=ent.start_char,
-                end_position=ent.end_char,
-                confidence=1.0,  # spaCy doesn't provide confidence scores
+                text=entity_data.get('text', ''),
+                entity_type=EntityType(entity_label.lower()),
+                start_position=entity_data.get('start', 0),
+                end_position=entity_data.get('end', 0),
+                confidence=entity_data.get('score', 0.0),
                 chunk_id=chunk_id,
                 metadata={
-                    'label': ent.label_,
-                    'kb_id': ent.kb_id_ if hasattr(ent, 'kb_id_') else None,
+                    'label': entity_label,
                 },
             )
-            
-            # Check confidence threshold
-            if entity.confidence < self.min_confidence:
-                continue
-            
+
             # Check deduplication
             if self.enable_deduplication:
-                entity_key = (entity.text, entity.entity_type)
+                entity_key = (entity.text, entity.entity_type.value)
                 if entity_key in self._entity_cache:
                     continue
                 self._entity_cache.add(entity_key)
-            
+
             entities.append(entity)
-        
+
         return entities
-    
+
     async def extract(
         self,
         text: str,
@@ -324,18 +343,18 @@ class EntityExtractionWorker:
     ) -> EntityExtractionResult:
         """
         Extract entities from a single chunk.
-        
+
         Args:
             text: Text to extract entities from
             chunk_id: Chunk identifier
-            
+
         Returns:
             Entity extraction result
         """
         # Check cancellation
         if self._cancelled:
             raise EntityExtractionCancelledError("Entity extraction was cancelled")
-        
+
         # Validate input
         if not text or not text.strip():
             logger.warning("empty_text_skipped", chunk_id=chunk_id)
@@ -346,20 +365,20 @@ class EntityExtractionWorker:
                 success=False,
                 error="Empty text",
             )
-        
+
         # Update stats
         self._stats.total_chunks += 1
-        
+
         logger.info(
             "extracting_entities",
             chunk_id=chunk_id,
             text_length=len(text),
         )
-        
+
         # Extract entities with retry logic
         start_time = time.time()
         last_error = None
-        
+
         for attempt in range(self.max_retries + 1):
             try:
                 # Extract entities with timeout
@@ -367,20 +386,20 @@ class EntityExtractionWorker:
                     self._extract_entities(text, chunk_id),
                     timeout=self.timeout_seconds,
                 )
-                
+
                 extraction_time = time.time() - start_time
-                
+
                 # Update stats
                 self._stats.chunks_processed += 1
                 self._stats.total_entities += len(entities)
                 self._stats.extraction_time_seconds += extraction_time
                 self._stats.total_time_seconds += extraction_time
-                
+
                 # Update entity type counts
                 for entity in entities:
                     entity_type = entity.entity_type.value
                     self._stats.entities_by_type[entity_type] = self._stats.entities_by_type.get(entity_type, 0) + 1
-                
+
                 logger.info(
                     "entity_extraction_success",
                     chunk_id=chunk_id,
@@ -388,14 +407,14 @@ class EntityExtractionWorker:
                     extraction_time_seconds=extraction_time,
                     attempt=attempt + 1,
                 )
-                
+
                 return EntityExtractionResult(
                     chunk_id=chunk_id,
                     entities=entities,
                     success=True,
                     extraction_time_seconds=extraction_time,
                 )
-                
+
             except asyncio.TimeoutError:
                 last_error = f"Entity extraction timeout after {self.timeout_seconds}s"
                 logger.warning(
@@ -404,14 +423,14 @@ class EntityExtractionWorker:
                     timeout_seconds=self.timeout_seconds,
                     attempt=attempt + 1,
                 )
-                
+
                 if attempt < self.max_retries:
                     await asyncio.sleep(self.retry_delay_seconds)
                 else:
                     self._stats.chunks_failed += 1
                     self._stats.errors.append(last_error)
                     raise EntityExtractionTimeoutError(last_error)
-                    
+
             except Exception as e:
                 last_error = str(e)
                 logger.error(
@@ -420,20 +439,20 @@ class EntityExtractionWorker:
                     error=str(e),
                     attempt=attempt + 1,
                 )
-                
+
                 if attempt < self.max_retries:
                     await asyncio.sleep(self.retry_delay_seconds)
                 else:
                     self._stats.chunks_failed += 1
                     self._stats.errors.append(last_error)
-                    
+
                     return EntityExtractionResult(
                         chunk_id=chunk_id,
                         entities=[],
                         success=False,
                         error=last_error,
                     )
-        
+
         # Should never reach here
         raise EntityExtractionError(f"Failed to extract entities: {last_error}")
 
@@ -441,7 +460,7 @@ class EntityExtractionWorker:
 class AsyncEntityExtractionPool:
     """
     High-performance async entity extraction pool for concurrent chunk processing.
-    
+
     Features:
     - Configurable worker pool with thread pool executor
     - Progress tracking and statistics
@@ -449,31 +468,34 @@ class AsyncEntityExtractionPool:
     - Resource management and cleanup
     - Batch processing with configurable batch size
     """
-    
+
     def __init__(
         self,
         max_workers: int = DEFAULT_WORKERS,
         worker_config: Optional[Dict[str, Any]] = None,
         progress_callback: Optional[Callable[[EntityExtractionProgress], None]] = None,
+        batch_size: int = DEFAULT_BATCH_SIZE,
     ):
         """
         Initialize entity extraction pool.
-        
+
         Args:
             max_workers: Maximum number of concurrent workers
             worker_config: Configuration for EntityExtractionWorker
             progress_callback: Optional progress callback
+            batch_size: Batch size for processing chunks
         """
         self.max_workers = max_workers
         self.worker_config = worker_config or {}
         self.progress_callback = progress_callback
-        
+        self.batch_size = batch_size
+
         # Create thread pool executor for CPU-bound operations
         self._executor = ThreadPoolExecutor(max_workers=max_workers)
-        
+
         # Create worker
         self.worker = EntityExtractionWorker(**self.worker_config)
-        
+
         # Progress tracking
         self._current_chunk = 0
         self._total_chunks = 0
@@ -481,170 +503,279 @@ class AsyncEntityExtractionPool:
         self._total_batches = 0
         self._start_time = 0.0
         self._last_progress_time = 0.0
-        
+
         logger.info(
             "entity_extraction_pool_initialized",
             max_workers=max_workers,
             worker_config=worker_config,
+            batch_size=batch_size,
         )
-    
+
     def cancel(self) -> None:
         """Cancel the ongoing entity extraction operation."""
         logger.info("entity_extraction_pool_cancelled")
         self.worker.cancel()
-    
+
     def get_stats(self) -> EntityExtractionStats:
         """Get entity extraction statistics."""
         return self.worker.get_stats()
-    
+
     async def extract(
         self,
         text: str,
         chunk_id: str,
     ) -> EntityExtractionResult:
         """
-        Extract entities from a single chunk with pool limiting.
-        
+        Extract entities from a single chunk.
+
         Args:
             text: Text to extract entities from
             chunk_id: Chunk identifier
-            
+
         Returns:
             Entity extraction result
         """
         return await self.worker.extract(text, chunk_id)
-    
+
     async def extract_batch(
         self,
         chunks: List[Tuple[str, str]],
-        batch_size: int = DEFAULT_BATCH_SIZE,
+        batch_size: Optional[int] = None,
     ) -> List[EntityExtractionResult]:
         """
-        Extract entities from multiple chunks concurrently with progress tracking.
+        Extract entities from a batch of chunks with optimized processing.
         
+        This method processes chunks in a loop, which is more efficient than
+        async gather for CPU-bound operations like GLiNER inference.
+
         Args:
             chunks: List of (text, chunk_id) tuples
-            batch_size: Number of chunks to process in each batch
-            
+            batch_size: Optional batch size override (uses self.batch_size if not provided)
+
+        Returns:
+            List of entity extraction results
+        """
+        if not chunks:
+            return []
+        
+        # Check for cancellation
+        if self.worker._cancelled:
+            raise EntityExtractionCancelledError("Entity extraction was cancelled")
+        
+        # Use provided batch_size or fall back to instance batch_size
+        actual_batch_size = batch_size if batch_size is not None else self.batch_size
+        
+        # Load model if not loaded
+        if self.worker._model is None:
+            self.worker._load_model()
+        
+        # Prepare entity types for GLiNER2
+        # Convert EntityType enums to strings if needed
+        if self.worker.entity_types:
+            labels = [et.value if isinstance(et, EntityType) else et for et in self.worker.entity_types]
+        else:
+            labels = [
+                "person", "organization", "location", "event", "date",
+                "time", "money", "percent", "product", "work_of_art",
+                "law", "language", "cardinal", "ordinal", "quantity",
+                "facility", "norp", "gpe"
+            ]
+        
+        # Extract entities for each chunk
+        results = []
+        self._total_chunks = len(chunks)
+        self._current_chunk = 0
+        self._start_time = time.time()
+        
+        for text, chunk_id in chunks:
+            try:
+                start_time = time.time()
+                
+                # GLiNER processing (single text)
+                entities_data = self.worker._model.predict_entities(text, labels)
+                
+                extraction_time = time.time() - start_time
+                
+                # Update stats
+                self.worker._stats.total_chunks += 1
+                self.worker._stats.chunks_processed += 1
+                
+                # Convert to Entity objects
+                entities = []
+                for entity_data in entities_data:
+                    # Filter by confidence threshold
+                    if entity_data.get('score', 0) < self.worker.min_confidence:
+                        continue
+                    
+                    # Get entity type
+                    entity_label = entity_data.get('label', 'custom')
+                    
+                    # Create entity
+                    entity = Entity(
+                        text=entity_data.get('text', ''),
+                        entity_type=EntityType(entity_label.lower()),
+                        start_position=entity_data.get('start', 0),
+                        end_position=entity_data.get('end', 0),
+                        confidence=entity_data.get('score', 0.0),
+                        chunk_id=chunk_id,
+                        metadata={
+                            'label': entity_label,
+                        },
+                    )
+                    
+                    # Check deduplication
+                    if self.worker.enable_deduplication:
+                        entity_key = (entity.text, entity.entity_type.value)
+                        if entity_key in self.worker._entity_cache:
+                            continue
+                        self.worker._entity_cache.add(entity_key)
+                    
+                    entities.append(entity)
+                
+                # Update stats
+                self.worker._stats.total_entities += len(entities)
+                self.worker._stats.extraction_time_seconds += extraction_time
+                self.worker._stats.total_time_seconds += extraction_time
+                
+                # Update entity type counts
+                for entity in entities:
+                    entity_type = entity.entity_type.value
+                    self.worker._stats.entities_by_type[entity_type] = self.worker._stats.entities_by_type.get(entity_type, 0) + 1
+                
+                logger.info(
+                    "entity_extraction_success",
+                    chunk_id=chunk_id,
+                    entity_count=len(entities),
+                    extraction_time_seconds=extraction_time,
+                )
+                
+                results.append(
+                    EntityExtractionResult(
+                        chunk_id=chunk_id,
+                        entities=entities,
+                        success=True,
+                        extraction_time_seconds=extraction_time,
+                    )
+                )
+                
+                # Update progress
+                self._current_chunk += 1
+                if self.progress_callback:
+                    elapsed_time = time.time() - self._start_time
+                    estimated_total_time = elapsed_time * self._total_chunks / self._current_chunk if self._current_chunk > 0 else 0
+                    estimated_time_remaining = estimated_total_time - elapsed_time
+                    
+                    progress = EntityExtractionProgress(
+                        current_chunk=self._current_chunk,
+                        total_chunks=self._total_chunks,
+                        current_batch=0,
+                        total_batches=0,
+                        percent_complete=(self._current_chunk / self._total_chunks) * 100,
+                        elapsed_time_seconds=elapsed_time,
+                        estimated_time_remaining_seconds=estimated_time_remaining,
+                        chunks_processed=sum(1 for r in results if r.success),
+                        chunks_failed=sum(1 for r in results if not r.success),
+                        chunks_skipped=sum(1 for r in results if r.error == "Empty text"),
+                        total_entities_extracted=sum(len(r.entities) for r in results),
+                    )
+                    
+                    self.progress_callback(progress)
+                
+            except Exception as e:
+                logger.error("entity_extraction_failed", chunk_id=chunk_id, error=str(e))
+                results.append(
+                    EntityExtractionResult(
+                        chunk_id=chunk_id,
+                        entities=[],
+                        success=False,
+                        error=str(e),
+                    )
+                )
+        
+        return results
+
+    async def extract_all(
+        self,
+        chunks: List[Tuple[str, str]],
+    ) -> List[EntityExtractionResult]:
+        """
+        Extract entities from all chunks with progress tracking.
+
+        Args:
+            chunks: List of (text, chunk_id) tuples
+
         Returns:
             List of entity extraction results
         """
         self._total_chunks = len(chunks)
+        self._total_batches = (len(chunks) + self.batch_size - 1) // self.batch_size
+        self._start_time = time.time()
         self._current_chunk = 0
         self._current_batch = 0
-        self._total_batches = 0
-        self._start_time = time.time()
-        
+
         logger.info(
-            "batch_entity_extraction_started",
+            "entity_extraction_batch_started",
             total_chunks=self._total_chunks,
-            batch_size=batch_size,
+            total_batches=self._total_batches,
+            batch_size=self.batch_size,
         )
-        
-        results = []
-        
+
+        all_results = []
+
         # Process chunks in batches
-        for i in range(0, len(chunks), batch_size):
-            if self.worker._cancelled:
-                raise EntityExtractionCancelledError("Entity extraction was cancelled")
-            
-            batch = chunks[i:i + batch_size]
+        for i in range(0, len(chunks), self.batch_size):
+            batch = chunks[i:i + self.batch_size]
             self._current_batch += 1
-            
-            # Extract entities from batch concurrently
-            batch_results = await asyncio.gather(
-                *[self.worker.extract(text, chunk_id) for text, chunk_id in batch],
-                return_exceptions=True,
-            )
-            
-            # Handle exceptions
-            for result in batch_results:
-                if isinstance(result, Exception):
-                    logger.error("entity_extraction_exception_in_batch", error=str(result))
-                    # Create failed result
-                    results.append(
-                        EntityExtractionResult(
-                            chunk_id="",
-                            entities=[],
-                            success=False,
-                            error=str(result),
-                        )
-                    )
-                else:
-                    results.append(result)
-                    if result.success:
-                        self._current_chunk += 1
-                        self._total_batches += 1
-            
-            # Update progress (always update for the last chunk)
-            self._current_chunk = len(results)
-            is_last_chunk = (i + batch_size) >= len(chunks)
-            if is_last_chunk:
-                self._update_progress(force=True)
-            else:
-                self._update_progress()
-        
+
+            # Extract entities from batch
+            batch_results = await self.extract_batch(batch)
+            all_results.extend(batch_results)
+
+            # Update progress
+            self._current_chunk += len(batch)
+
+            # Report progress
+            if self.progress_callback:
+                elapsed_time = time.time() - self._start_time
+                estimated_total_time = elapsed_time * self._total_chunks / self._current_chunk if self._current_chunk > 0 else 0
+                estimated_time_remaining = estimated_total_time - elapsed_time
+
+                progress = EntityExtractionProgress(
+                    current_chunk=self._current_chunk,
+                    total_chunks=self._total_chunks,
+                    current_batch=self._current_batch,
+                    total_batches=self._total_batches,
+                    percent_complete=(self._current_chunk / self._total_chunks) * 100,
+                    elapsed_time_seconds=elapsed_time,
+                    estimated_time_remaining_seconds=estimated_time_remaining,
+                    chunks_processed=sum(1 for r in batch_results if r.success),
+                    chunks_failed=sum(1 for r in batch_results if not r.success),
+                    chunks_skipped=sum(1 for r in batch_results if r.error == "Empty text"),
+                    total_entities_extracted=sum(len(r.entities) for r in batch_results),
+                )
+
+                self.progress_callback(progress)
+
         logger.info(
-            "batch_entity_extraction_completed",
-            total_chunks=len(results),
-            total_entities=sum(len(r.entities) for r in results if r.success),
-            extraction_time_seconds=time.time() - self._start_time,
-        )
-        
-        return results
-    
-    def _update_progress(self, force: bool = False) -> None:
-        """
-        Update progress information.
-        
-        Args:
-            force: Force update even if throttled
-        """
-        if not self.progress_callback:
-            return
-        
-        # Throttle progress updates (max once per second)
-        now = time.time()
-        if not force and now - self._last_progress_time < 1.0:
-            return
-        
-        self._last_progress_time = now
-        
-        elapsed = now - self._start_time
-        percent = (self._current_chunk / self._total_chunks * 100) if self._total_chunks > 0 else 0
-        remaining = (elapsed / self._current_chunk * (self._total_chunks - self._current_chunk)) if self._current_chunk > 0 else 0
-        
-        stats = self.worker.get_stats()
-        
-        # Calculate total batches based on current batch size
-        total_batches = (self._total_chunks + self.worker.batch_size - 1) // self.worker.batch_size + 1 if self._total_chunks > 0 else 0
-        
-        progress = EntityExtractionProgress(
-            current_chunk=self._current_chunk,
+            "entity_extraction_batch_completed",
             total_chunks=self._total_chunks,
-            current_batch=self._current_batch,
-            total_batches=total_batches,
-            percent_complete=percent,
-            elapsed_time_seconds=elapsed,
-            estimated_time_remaining_seconds=remaining,
-            chunks_processed=stats.chunks_processed,
-            chunks_failed=stats.chunks_failed,
-            chunks_skipped=stats.chunks_skipped,
-            total_entities_extracted=stats.total_entities,
+            total_time_seconds=time.time() - self._start_time,
         )
-        
-        logger.debug(f"Progress update: {progress}")
-        
-        try:
-            self.progress_callback(progress)
-        except Exception as e:
-            logger.warning(f"Error in progress callback: {e}")
-    
+
+        return all_results
+
+    def __del__(self):
+        """Cleanup resources."""
+        if hasattr(self, '_executor'):
+            self._executor.shutdown(wait=False)
+
     async def __aenter__(self):
         """Async context manager entry."""
         return self
-    
+
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         """Async context manager exit."""
-        self._executor.shutdown(wait=True)
-        logger.info("entity_extraction_pool_shutdown")
+        self.cancel()
+        if hasattr(self, '_executor'):
+            self._executor.shutdown(wait=True)
+        return False

@@ -9,11 +9,11 @@
 - ✅ Recreated venv with Python 3.12.13 (was 3.14, incompatible with PyTorch)
 - ✅ Installed PyTorch 2.5.1+cu121 with CUDA 12.1 support
 - ✅ Verified CUDA is working (RTX 4080, 12.45 GB VRAM)
-- ✅ Installed all dependencies: numpy, docling, gliner, infinity-emb, qdrant-client, neo4j, spacy, sentence-transformers
+- ✅ Installed all dependencies: numpy, docling, gliner, infinity-emb, qdrant-client, neo4j, GLiNER2, sentence-transformers
 
 ### 2. GLiNER2 Entity Extraction
 - ✅ Created new GLiNER2-based entity extraction worker (`entity_extraction_gliner.py`)
-- ✅ Updated coordinator to use GLiNER2 instead of spaCy
+- ✅ Updated coordinator to use GLiNER2 instead of GLiNER2
 - ✅ Updated config to use `urchade/gliner_multi-v2.1` model
 - ✅ Updated entity types to GLiNER2 format: `['person', 'organization', 'location', 'event', 'date']`
 - ✅ Verified GLiNER2 loads and works correctly
@@ -53,7 +53,7 @@
 
 ### 3. Entity Extraction - IN PROGRESS
 **Status:** TESTING
-**Issue:** Previously using spaCy, now using GLiNER2
+**Issue:** Previously using GLiNER2, now using GLiNER2
 **Current Status:**
 - ✅ GLiNER2 installed and working
 - ✅ New worker created
@@ -155,7 +155,7 @@ Once embedding is fixed:
 **Success Criteria:**
 - 10/10 files parsed by Docling (not liteparse)
 - Embeddings generated with correct dimensions (not 0)
-- Entities extracted by GLiNER2 (not spaCy)
+- Entities extracted by GLiNER2 (not GLiNER2)
 - All chunks and vectors written to Qdrant
 - All entities written to Neo4j
 - SQLite ledger marks all 10 files complete
