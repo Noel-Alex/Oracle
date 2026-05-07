@@ -213,24 +213,30 @@ async def run_complete_e2e_test(
     print(f"\n   Total chunks created: {len(all_chunks)}")
     print(f"   Average chunks per file: {len(all_chunks) / len(parsed_documents) if parsed_documents else 0:.1f}")
     
-    # Stage 4: Entity Extraction
-    print("\n🏷️  Stage 4: Entity Extraction")
+    # Stage 4: Entity Extraction (with batch processing)
+    print("\n🏷️  Stage 4: Entity Extraction (with batch processing)")
     print("-" * 80)
     
     all_entities = []
     entity_extraction_errors = []
     
-    for chunk in all_chunks:
-        try:
-            result = await entity_worker.extract(chunk.text, chunk_id=chunk.metadata.chunk_id)
-
+    # Prepare chunks for batch processing
+    chunk_texts = [(chunk.text, chunk.metadata.chunk_id) for chunk in all_chunks]
+    
+    # Use batch processing for entity extraction
+    try:
+        batch_results = await entity_worker.extract_batch(chunk_texts)
+        
+        for result in batch_results:
             if result.success:
                 all_entities.extend(result.entities)
             else:
-                entity_extraction_errors.append(f"{chunk.metadata.chunk_id}: {result.error}")
-
-        except Exception as e:
-            entity_extraction_errors.append(f"{chunk.metadata.chunk_id}: {e}")
+                entity_extraction_errors.append(f"{result.chunk_id}: {result.error}")
+    
+    except Exception as e:
+        entity_extraction_errors.append(f"Batch extraction failed: {e}")
+        import traceback
+        traceback.print_exc()
     
     if entity_extraction_errors:
         print(f"\n⚠️  Entity extraction errors: {len(entity_extraction_errors)}")
@@ -253,29 +259,34 @@ async def run_complete_e2e_test(
         for entity_type, count in sorted(entity_types.items(), key=lambda x: -x[1]):
             print(f"   - {entity_type}: {count}")
     
-    # Stage 5: Embedding Generation and Qdrant Storage
-    print("\n🔢 Stage 5: Embedding Generation and Qdrant Storage")
+    # Stage 5: Embedding Generation and Qdrant Storage (with batch processing)
+    print("\n🔢 Stage 5: Embedding Generation and Qdrant Storage (with batch processing)")
     print("-" * 80)
     
     embedding_errors = []
     
-    for chunk in all_chunks:
-        try:
-            result = await embedding_worker.embed(
-                text=chunk.text,
-                chunk_id=chunk.metadata.chunk_id,
-                metadata={
-                    "file_path": chunk.metadata.source_document,
-                    "chunk_index": chunk.metadata.chunk_index,
-                    "text_length": len(chunk.text),
-                },
-            )
-
+    # Prepare chunks for batch processing
+    chunk_data = [
+        (chunk.text, chunk.metadata.chunk_id, {
+            "file_path": chunk.metadata.source_document,
+            "chunk_index": chunk.metadata.chunk_index,
+            "text_length": len(chunk.text),
+        })
+        for chunk in all_chunks
+    ]
+    
+    # Use batch processing for embeddings
+    try:
+        batch_results = await embedding_worker.embed_batch(chunk_data, batch_size=32)
+        
+        for result in batch_results:
             if not result.success:
-                embedding_errors.append(f"{chunk.metadata.chunk_id}: {result.error}")
-
-        except Exception as e:
-            embedding_errors.append(f"{chunk.metadata.chunk_id}: {e}")
+                embedding_errors.append(f"{result.chunk_id}: {result.error}")
+    
+    except Exception as e:
+        embedding_errors.append(f"Batch embedding failed: {e}")
+        import traceback
+        traceback.print_exc()
     
     if embedding_errors:
         print(f"\n⚠️  Embedding errors: {len(embedding_errors)}")
