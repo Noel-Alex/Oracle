@@ -211,7 +211,7 @@ class StagePerformanceTest:
         # Initialize entity extraction worker
         entity_worker = EntityExtractionWorker(
             model_name="urchade/gliner_multi-v2.1",
-            batch_size=32,
+            batch_size=128,
             timeout_seconds=300,
             entity_types=["person", "organization", "location", "event", "date"],
         )
@@ -286,7 +286,7 @@ class StagePerformanceTest:
         embedding_worker = EmbeddingWorker(
             model_name="jinaai/jina-embeddings-v5-text-small-retrieval",
             embedding_dim=1024,
-            batch_size=32,
+            batch_size=128,
             timeout_seconds=300,
         )
         

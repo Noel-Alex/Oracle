@@ -43,14 +43,14 @@ embedding:
   port: 7997
   model: jinaai/jina-embeddings-v5-text-small
   dimension: 1024
-  batch_size: 32
+  batch_size: 128
   timeout: 120
 
 # Entity Extraction Configuration
 entity_extraction:
   model: fastino/gliner2-base-v1
   device: cuda
-  batch_size: 8
+  batch_size: 128
   confidence_threshold: 0.5
   include_spans: true
   max_entities_per_chunk: 50

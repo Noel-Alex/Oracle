@@ -110,13 +110,13 @@ class IngestionConfig:
     # Embedding config
     embedding_model: str = "jinaai/jina-embeddings-v5-text-small-retrieval"
     embedding_dim: int = 1024
-    embedding_batch_size: int = 32
+    embedding_batch_size: int = 128
     embedding_timeout: int = 300
     
     # Entity extraction config
     entity_extraction_model: str = "urchade/gliner_multi-v2.1"
     entity_extraction_types: List[str] = field(default_factory=lambda: ["person", "organization", "location", "event", "date"])
-    entity_extraction_batch_size: int = 32
+    entity_extraction_batch_size: int = 128
     entity_extraction_timeout: int = 300
     
     # Vector store config
