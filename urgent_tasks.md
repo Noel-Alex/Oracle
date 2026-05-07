@@ -1512,3 +1512,68 @@ Phase 5 — STATUS: COMPLETE — 2026-05-08
 - Batch processing is complex due to GLiNER API limitations (single text only)
 - Remaining tasks deferred to next phase
 
+
+---
+
+## Phase 6 — Remaining Tasks — 2026-05-08
+
+### Planned Tasks
+- [ ] Implement batch processing for embeddings (branch: `feature/batch-processing`)
+- [ ] Implement batch processing for entity extraction (branch: `feature/batch-processing`)
+- [ ] Add data integrity checks and validation (branch: `feature/data-integrity`)
+- [ ] Add comprehensive integration tests (branch: `feature/integration-tests`)
+- [ ] Update urgent_tasks.md with completion status (branch: `feature/batch-processing`)
+
+### Deviations from Docs
+
+**Original approach:** Implement batch processing for both embeddings and entity extraction
+**Reason for change:** GLiNER API doesn't support true batching (single text only)
+**New approach:** Implement batch processing for embeddings (TEI supports batching), optimize entity extraction with async processing
+
+**Original approach:** Implement comprehensive integration tests
+**Reason for change:** Limited time and resources
+**New approach:** Focus on critical path tests first, add more tests later
+
+### Remaining Tasks
+
+**Task 1: Implement Batch Processing for Embeddings** 🔴 HIGH
+- **Location:** oracle/ingestion/embedding.py
+- **Problem:** Sequential processing is slow for embeddings
+- **Impact:** 10-100x slower than batched processing
+- **Root Cause:** Not using batch methods (embed_batch)
+- **Solution:** Use AsyncEmbeddingPool.embed_batch() for batch processing
+
+**Task 2: Optimize Entity Extraction** 🟡 MEDIUM
+- **Location:** oracle/ingestion/entity_extraction.py
+- **Problem:** GLiNER API doesn't support true batching
+- **Impact:** Limited performance improvement possible
+- **Root Cause:** GLiNER API limitation (single text only)
+- **Solution:** Optimize with async processing and parallel workers
+
+**Task 3: Add Data Integrity Checks** 🟡 MEDIUM
+- **Location:** oracle/ingestion/coordinator.py
+- **Problem:** No validation of data integrity
+- **Impact:** Silent data corruption possible
+- **Root Cause:** No integrity checks implemented
+- **Solution:** Add validation checks for embeddings, entities, and Qdrant storage
+
+**Task 4: Add Comprehensive Integration Tests** 🟢 LOW
+- **Location:** tests/
+- **Problem:** Limited test coverage
+- **Impact:** Bugs may go undetected
+- **Root Cause:** Only basic E2E test implemented
+- **Solution:** Add comprehensive integration tests for all stages
+
+### Success Criteria
+- [ ] Batch processing implemented for embeddings
+- [ ] Entity extraction optimized with async processing
+- [ ] Data integrity checks implemented and passing
+- [ ] Integration tests added and passing
+- [ ] urgent_tasks.md updated with completion status
+
+### Expected Impact
+- Performance: 10-100x improvement for embeddings (batch processing)
+- Performance: 2-5x improvement for entity extraction (async processing)
+- Data integrity: Improved with validation checks
+- Test coverage: Improved with comprehensive integration tests
+
