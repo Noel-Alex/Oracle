@@ -352,7 +352,7 @@ class EmbeddingWorker:
         metadata: Dict[str, Any],
     ) -> bool:
         """
-        Write embedding to Qdrant using REST API.
+        Write embedding to Qdrant using REST API with retry logic and exponential backoff.
         
         Args:
             chunk_id: Chunk identifier
@@ -366,34 +366,93 @@ class EmbeddingWorker:
             logger.warning("qdrant_not_available, skipping_write")
             return False
         
-        try:
-            # Generate UUID from chunk_id for consistent point IDs
-            point_uuid = str(uuid.uuid5(uuid.NAMESPACE_DNS, chunk_id))
-            
-            # Create point
-            point = {
-                "id": point_uuid,
-                "vector": embedding,
-                "payload": {
-                    **metadata,
-                    "chunk_id": chunk_id,
-                },
-            }
-            
-            # Upsert to Qdrant using REST API
-            async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-                response = await client.put(
-                    f"{self.qdrant_url}/collections/{self.qdrant_collection}/points",
-                    json={"points": [point]},
+        # Retry logic with exponential backoff
+        max_retries = 3
+        base_delay = 1.0  # seconds
+        
+        for attempt in range(max_retries):
+            try:
+                # Generate UUID from chunk_id for consistent point IDs
+                point_uuid = str(uuid.uuid5(uuid.NAMESPACE_DNS, chunk_id))
+                
+                # Create point
+                point = {
+                    "id": point_uuid,
+                    "vector": embedding,
+                    "payload": {
+                        **metadata,
+                        "chunk_id": chunk_id,
+                    },
+                }
+                
+                # Upsert to Qdrant using REST API
+                async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+                    response = await client.put(
+                        f"{self.qdrant_url}/collections/{self.qdrant_collection}/points",
+                        json={"points": [point]},
+                    )
+                    response.raise_for_status()
+                
+                logger.debug("qdrant_write_success", chunk_id=chunk_id, point_id=point_uuid, attempt=attempt + 1)
+                return True
+                
+            except httpx.HTTPStatusError as e:
+                logger.warning(
+                    "qdrant_write_http_error",
+                    chunk_id=chunk_id,
+                    status_code=e.response.status_code,
+                    attempt=attempt + 1,
+                    max_retries=max_retries,
                 )
-                response.raise_for_status()
-            
-            logger.debug("qdrant_write_success", chunk_id=chunk_id, point_id=point_uuid)
-            return True
-            
-        except Exception as e:
-            logger.error("qdrant_write_failed", chunk_id=chunk_id, error=str(e))
-            return False
+                
+                # Don't retry on client errors (4xx)
+                if 400 <= e.response.status_code < 500:
+                    logger.error("qdrant_write_client_error", chunk_id=chunk_id, error=str(e))
+                    return False
+                
+                # Retry on server errors (5xx) with exponential backoff
+                if attempt < max_retries - 1:
+                    delay = base_delay * (2 ** attempt)  # Exponential backoff
+                    logger.info("qdrant_write_retry", chunk_id=chunk_id, delay=delay, attempt=attempt + 1)
+                    await asyncio.sleep(delay)
+                    continue
+                else:
+                    logger.error("qdrant_write_max_retries_exceeded", chunk_id=chunk_id, error=str(e))
+                    return False
+                    
+            except httpx.TimeoutException as e:
+                logger.warning(
+                    "qdrant_write_timeout",
+                    chunk_id=chunk_id,
+                    attempt=attempt + 1,
+                    max_retries=max_retries,
+                )
+                
+                # Retry on timeout with exponential backoff
+                if attempt < max_retries - 1:
+                    delay = base_delay * (2 ** attempt)  # Exponential backoff
+                    logger.info("qdrant_write_retry", chunk_id=chunk_id, delay=delay, attempt=attempt + 1)
+                    await asyncio.sleep(delay)
+                    continue
+                else:
+                    logger.error("qdrant_write_max_retries_exceeded", chunk_id=chunk_id, error=str(e))
+                    return False
+                    
+            except Exception as e:
+                logger.error("qdrant_write_failed", chunk_id=chunk_id, error=str(e), attempt=attempt + 1)
+                
+                # Retry on other exceptions with exponential backoff
+                if attempt < max_retries - 1:
+                    delay = base_delay * (2 ** attempt)  # Exponential backoff
+                    logger.info("qdrant_write_retry", chunk_id=chunk_id, delay=delay, attempt=attempt + 1)
+                    await asyncio.sleep(delay)
+                    continue
+                else:
+                    logger.error("qdrant_write_max_retries_exceeded", chunk_id=chunk_id, error=str(e))
+                    return False
+        
+        # Should never reach here
+        return False
     
     async def embed(
         self,
@@ -466,6 +525,29 @@ class EmbeddingWorker:
                 if metadata is not None:
                     qdrant_success = await self._write_to_qdrant(chunk_id, embedding, metadata)
                 qdrant_time = time.time() - qdrant_start
+                
+                # Check if Qdrant write succeeded
+                if not qdrant_success:
+                    last_error = "Qdrant write failed"
+                    logger.error(
+                        "qdrant_write_failed",
+                        chunk_id=chunk_id,
+                        attempt=attempt + 1,
+                    )
+                    
+                    if attempt < self.max_retries:
+                        await asyncio.sleep(self.retry_delay_seconds)
+                        continue  # Retry the loop
+                    else:
+                        self._stats.chunks_failed += 1
+                        self._stats.errors.append(last_error)
+                        return EmbeddingResult(
+                            chunk_id=chunk_id,
+                            embedding=embedding,
+                            success=False,
+                            error=last_error,
+                            embedding_time_seconds=embedding_time,
+                        )
                 
                 # Update stats
                 self._stats.chunks_embedded += 1
