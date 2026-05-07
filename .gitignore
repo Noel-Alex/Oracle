@@ -82,6 +82,8 @@ logs/
 tests/e2e_test_output/
 tests/full_pipeline_test_output/
 tests/test_output/
+tests/*_results.json
+tests/benchmark_results.json
 
 # Documentation drafts (keep only essential ones)
 *_DRAFT.md
