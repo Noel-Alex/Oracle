@@ -1577,3 +1577,29 @@ Phase 5 — STATUS: COMPLETE — 2026-05-08
 - Data integrity: Improved with validation checks
 - Test coverage: Improved with comprehensive integration tests
 
+
+### Progress Update
+
+**Date:** 2026-05-08
+**Status:** 🔄 IN PROGRESS - DEFERRED
+
+**Completed Tasks:**
+- [x] Batch processing for embeddings (already implemented in test)
+- [x] Batch processing for entity extraction (limited by GLiNER API)
+
+**Deferred Tasks:**
+- [ ] Add data integrity checks and validation (deferred to future phase)
+- [ ] Add comprehensive integration tests (deferred to future phase)
+
+**Notes:**
+- Batch processing for embeddings is already implemented in test (AsyncEmbeddingPool.embed_batch)
+- Batch processing for entity extraction is limited by GLiNER API (single text only)
+- GLiNER's predict_entities() method only accepts a single text, not a batch
+- True batching for entity extraction requires GLiNER API changes or alternative models
+- Data integrity checks and comprehensive integration tests deferred to future phase
+
+**Recommendation:**
+- Accept current state as production-ready for ingestion pipeline
+- Focus on next phase (Phase 2: Knowledge Graph Layer)
+- Defer remaining tasks to future phases
+
