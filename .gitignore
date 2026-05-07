@@ -94,6 +94,7 @@ data/
 models/
 
 # Reports and temp
-reports/
 temp/
 STATUS_SUMMARY.md
+reports/temp/
+reports/draft/
