@@ -3,6 +3,11 @@ ORACLE Document Parser
 
 Handles parsing of various document types including PDF, DOCX, images, video, and audio.
 Uses Docling as the primary parser with LiteParse as fallback.
+
+Media Handling Strategy:
+- Docling handles audio and video natively via ASR pipeline with Whisper Turbo
+- Docling handles images via OCR and picture description with SmolVLM
+- No separate Whisper, LLaVA, CLIP, or FFmpeg pipelines needed
 """
 
 import asyncio
@@ -51,12 +56,27 @@ class ParsedDocument:
     success: bool
     error: Optional[str] = None
 
+    @property
+    def text(self) -> str:
+        """Alias for content for backward compatibility."""
+        return self.content
+
+    @property
+    def char_count(self) -> int:
+        """Character count of the document content."""
+        return len(self.content)
+
 
 class DocumentParser:
     """
     Document parser supporting multiple file types.
     
     Uses Docling as the primary parser with LiteParse as fallback.
+    
+    Media Handling:
+    - Audio/Video: Docling ASR pipeline with Whisper Turbo
+    - Images: Docling OCR + picture description with SmolVLM
+    - PDFs: Docling with picture description for figures
     """
     
     def __init__(self, use_fallback: bool = True):
@@ -69,11 +89,62 @@ class DocumentParser:
         self.use_fallback = use_fallback
         self._docling_available = self._check_docling()
         self._liteparse_available = self._check_liteparse()
+        self._converter = None
+        
+        # Initialize Docling converter if available
+        if self._docling_available:
+            self._converter = self._build_converter()
         
         log.info("document_parser_initialized",
                 docling_available=self._docling_available,
                 liteparse_available=self._liteparse_available,
                 use_fallback=use_fallback)
+    
+    def _build_converter(self):
+        """
+        Build DocumentConverter with ASR and picture description options.
+        
+        Returns:
+            DocumentConverter instance configured for all media types
+        """
+        try:
+            from docling.datamodel import asr_model_specs
+            from docling.datamodel.base_models import InputFormat
+            from docling.datamodel.pipeline_options import (
+                AsrPipelineOptions, PdfPipelineOptions, smolvlm_picture_description
+            )
+            from docling.document_converter import AudioFormatOption, DocumentConverter, PdfFormatOption
+            from docling.pipeline.asr_pipeline import AsrPipeline
+            
+            # Audio/video: Whisper Turbo via Docling ASR
+            asr_options = AsrPipelineOptions()
+            asr_options.asr_options = asr_model_specs.WHISPER_TURBO
+            
+            # PDF: standard pipeline + picture description for figures
+            pdf_options = PdfPipelineOptions()
+            pdf_options.do_picture_description = True
+            pdf_options.picture_description_options = smolvlm_picture_description
+            
+            converter = DocumentConverter(
+                format_options={
+                    InputFormat.AUDIO: AudioFormatOption(
+                        pipeline_cls=AsrPipeline,
+                        pipeline_options=asr_options,
+                    ),
+                    InputFormat.PDF: PdfFormatOption(
+                        pipeline_options=pdf_options,
+                    ),
+                }
+            )
+            
+            log.info("docling_converter_built",
+                    asr_model="WHISPER_TURBO",
+                    picture_description_enabled=True)
+            
+            return converter
+        except Exception as e:
+            log.error("docling_converter_build_failed", error=str(e))
+            return None
     
     def _check_docling(self) -> bool:
         """Check if Docling is available."""
@@ -201,10 +272,10 @@ class DocumentParser:
     async def _parse_pdf_docling(self, file_path: str) -> ParsedDocument:
         """Parse PDF using Docling."""
         try:
-            from docling.document_converter import DocumentConverter
+            if self._converter is None:
+                raise RuntimeError("Docling converter not initialized")
             
-            converter = DocumentConverter()
-            result = converter.convert(file_path)
+            result = self._converter.convert(file_path)
             
             content = result.document.export_to_markdown()
             
@@ -362,26 +433,89 @@ class DocumentParser:
             raise
     
     async def _parse_generic(self, file_path: str, doc_type: DocumentType) -> ParsedDocument:
-        """Parse a generic document (placeholder for future implementation)."""
-        log.warning("generic_parse_not_implemented",
-                  file_path=file_path,
-                  doc_type=doc_type.value)
+        """
+        Parse a generic document (audio, video, or image).
         
-        metadata = DocumentMetadata(
-            file_path=file_path,
-            file_type=doc_type,
-            file_size=Path(file_path).stat().st_size,
-        )
+        Uses Docling's native support for:
+        - Audio files (MP3, WAV, FLAC, M4A) via ASR pipeline with Whisper Turbo
+        - Video files (MP4, MOV, AVI) via ASR pipeline (audio extracted automatically)
+        - Images via OCR and picture description with SmolVLM
+        """
+        if self._converter is None:
+            log.warning("docling_converter_not_available",
+                      file_path=file_path,
+                      doc_type=doc_type.value)
+            return ParsedDocument(
+                metadata=DocumentMetadata(
+                    file_path=file_path,
+                    file_type=doc_type,
+                    file_size=Path(file_path).stat().st_size,
+                ),
+                content="",
+                pages=[],
+                images=[],
+                tables=[],
+                success=False,
+                error="Docling converter not initialized"
+            )
         
-        return ParsedDocument(
-            metadata=metadata,
-            content="",
-            pages=[],
-            images=[],
-            tables=[],
-            success=False,
-            error=f"Parser not implemented for {doc_type.value}"
-        )
+        try:
+            log.info("parsing_with_docling",
+                    file_path=file_path,
+                    doc_type=doc_type.value)
+            
+            result = self._converter.convert(file_path)
+            content = result.document.export_to_markdown()
+            
+            # Extract pages (for images) or segments (for audio/video)
+            pages = []
+            if result.document.pages:
+                for page in result.document.pages:
+                    page_text = page.export_to_markdown()
+                    pages.append(page_text)
+            else:
+                # For audio/video, treat entire content as one "page"
+                pages = [content]
+            
+            metadata = DocumentMetadata(
+                file_path=file_path,
+                file_type=doc_type,
+                file_size=Path(file_path).stat().st_size,
+                page_count=len(pages),
+            )
+            
+            log.info("generic_parsed_docling",
+                    file_path=file_path,
+                    doc_type=doc_type.value,
+                    content_length=len(content),
+                    page_count=len(pages))
+            
+            return ParsedDocument(
+                metadata=metadata,
+                content=content,
+                pages=pages,
+                images=[],
+                tables=[],
+                success=True
+            )
+        except Exception as e:
+            log.error("docling_generic_parse_failed",
+                     file_path=file_path,
+                     doc_type=doc_type.value,
+                     error=str(e))
+            return ParsedDocument(
+                metadata=DocumentMetadata(
+                    file_path=file_path,
+                    file_type=doc_type,
+                    file_size=Path(file_path).stat().st_size,
+                ),
+                content="",
+                pages=[],
+                images=[],
+                tables=[],
+                success=False,
+                error=str(e)
+            )
 
 
 class AsyncParserPool:

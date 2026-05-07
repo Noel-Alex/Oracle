@@ -1,0 +1,41 @@
+global:
+  resolve_timeout: 5m
+
+# The root route for all alerts
+route:
+  group_by: ['alertname', 'severity']
+  group_wait: 10s
+  group_interval: 10s
+  repeat_interval: 12h
+  receiver: 'default'
+
+  # Routes for specific alert types
+  routes:
+    - match:
+        severity: critical
+      receiver: 'critical'
+      continue: true
+
+    - match:
+        severity: warning
+      receiver: 'warning'
+
+# Receivers for alerts
+receivers:
+  - name: 'default'
+    # Add email, Slack, or other notification configs here
+
+  - name: 'critical'
+    # Add critical alert notification configs here
+
+  - name: 'warning'
+    # Add warning alert notification configs here
+
+# Inhibition rules
+inhibit_rules:
+  # Inhibit warning alerts if a critical alert is active
+  - source_match:
+      severity: 'critical'
+    target_match:
+      severity: 'warning'
+    equal: ['alertname', 'instance']

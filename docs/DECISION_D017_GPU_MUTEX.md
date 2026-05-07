@@ -8,7 +8,7 @@
 
 ## Context
 
-ORACLE v1 runs on a single machine with an RTX 4080 (16GB VRAM). Multiple GPU-bound services compete for VRAM:
+ORACLE v1 runs on a single machine with an RTX 4080 (12GB VRAM). Multiple GPU-bound services compete for VRAM:
 - **infinity-emb** (embedding server): ~0.6-1GB for jina-embeddings-v5-text-small
 - **GLiNER2** (entity extraction): ~400MB-1GB for gliner2-base-v1
 - **Visualization** (3d-force-graph): ~1-2GB (only active during visualization)
@@ -44,7 +44,7 @@ The ingestion pipeline runs infinity-emb continuously. The investigation agent r
 - infinity-emb: ~1GB (jina-embeddings-v5-text-small, 677M params)
 - GLiNER2: ~1GB (gliner2-base-v1, 205M params)
 - Total: ~2GB
-- RTX 4080: 16GB VRAM
+- RTX 4080: 12GB VRAM
 - **Conclusion:** Both can fit in VRAM simultaneously
 
 **However:** During active processing, memory spikes occur:
@@ -283,7 +283,7 @@ async def extract_with_mutex(chunk):
 - **Available:** 16GB
 - **Headroom:** ~9GB
 
-**Conclusion:** 16GB VRAM is sufficient with mutex.
+**Conclusion:** 12GB VRAM is sufficient with mutex.
 
 ## Risks and Mitigations
 

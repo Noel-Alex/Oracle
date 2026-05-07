@@ -1,0 +1,117 @@
+# ORACLE Docker Compose
+# GPU-accelerated services for the ingestion pipeline
+#
+# Services:
+#   tei-emb    — Text Embeddings Inference (jina-embeddings-v5)
+#   gliner     — GLiNER2 Entity Extraction (GPU)
+#   qdrant     — Vector database
+#
+# Usage:
+#   docker compose up -d                # start all
+#   docker compose up -d gliner         # start GLiNER only
+#   docker compose logs -f gliner       # follow logs
+#   docker compose down                 # stop all
+
+version: "3.9"
+
+services:
+  # -----------------------------------------------------------------------
+  # Text Embeddings Inference (TEI)
+  # GPU-accelerated embeddings via HuggingFace text-embeddings-inference
+  # -----------------------------------------------------------------------
+  tei-emb:
+    image: ghcr.io/huggingface/text-embeddings-inference:cuda-1.9
+    container_name: tei-emb
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    environment:
+      - HUGGINGFACE_HUB_CACHE=/data
+      - NVIDIA_VISIBLE_DEVICES=all
+    volumes:
+      - tei_data:/data
+    ports:
+      - "7997:80"
+    command:
+      - --model-id
+      - jinaai/jina-embeddings-v5-text-small-retrieval
+      - --dtype
+      - float16
+      - --max-client-batch-size
+      - "128"
+      - --max-concurrent-requests
+      - "32"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:80/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # -----------------------------------------------------------------------
+  # GLiNER2 Entity Extraction Service
+  # GPU-accelerated Named Entity Recognition (NER)
+  # -----------------------------------------------------------------------
+  gliner:
+    build:
+      context: ./docker/gliner
+      dockerfile: Dockerfile
+    image: oracle-gliner:latest
+    container_name: oracle-gliner
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    environment:
+      - GLINER_MODEL=urchade/gliner_multi-v2.1
+      - GLINER_HOST=0.0.0.0
+      - GLINER_PORT=8001
+      - NVIDIA_VISIBLE_DEVICES=all
+      - HF_HOME=/cache
+    volumes:
+      - gliner_cache:/cache
+      - gliner_data:/data
+    ports:
+      - "8001:8001"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # -----------------------------------------------------------------------
+  # Qdrant Vector Database
+  # Stores embeddings with metadata for similarity search
+  # -----------------------------------------------------------------------
+  qdrant:
+    image: qdrant/qdrant:v1.12.0
+    container_name: oracle-qdrant
+    volumes:
+      - qdrant_storage:/qdrant/storage
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    environment:
+      - QDRANT__SERVICE__GRPC_PORT=6334
+      - QDRANT__SERVICE__HTTP_PORT=6333
+      - QDRANT__LOG_LEVEL=INFO
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:6333/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  tei_data:
+  gliner_cache:
+  gliner_data:
+  qdrant_storage:

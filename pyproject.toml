@@ -3,7 +3,7 @@ name = "oracle"
 version = "0.1.0"
 description = "ORACLE — Omnidirectional Research Agent with Corpus Logic and Epistemological Engine"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12,<3.14"
 license = {text = "MIT"}
 authors = [
     {name = "ORACLE Team"}

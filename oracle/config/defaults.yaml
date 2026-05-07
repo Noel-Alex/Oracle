@@ -41,16 +41,18 @@ qdrant:
 embedding:
   host: localhost
   port: 7997
-  model: jinaai/jina-embeddings-v5-text-small
-  dimension: 1024
-  batch_size: 32
+  model: jinaai/jina-embeddings-v5-text-small-retrieval
+  dimension: 256
+  batch_size: 128
   timeout: 120
 
 # Entity Extraction Configuration
 entity_extraction:
-  model: fastino/gliner2-base-v1
+  host: localhost
+  port: 8001
+  model: urchade/gliner_multi-v2.1
   device: cuda
-  batch_size: 8
+  batch_size: 128
   confidence_threshold: 0.5
   include_spans: true
   max_entities_per_chunk: 50
@@ -139,3 +141,62 @@ testing:
   coverage_target: 0.8
   parallel_workers: 4
   timeout: 300
+
+# Enhanced Chunking Configuration
+chunking:
+  # Default settings
+  default_chunk_size: 512
+  default_overlap: 64
+  min_chunk_size: 128
+  max_chunk_size: 1024
+  
+  # Document-type-specific settings
+  strategies:
+    markdown:
+      chunk_size: 512
+      overlap: 64
+      primary_strategy: header_based
+      secondary_strategy: paragraph_based
+    
+    academic:
+      chunk_size: 512
+      overlap: 96  # More overlap for academic
+      primary_strategy: header_based
+      secondary_strategy: paragraph_based
+    
+    plain_text:
+      chunk_size: 512
+      overlap: 64
+      primary_strategy: semantic
+      secondary_strategy: paragraph_based
+    
+    code:
+      chunk_size: 256  # Smaller chunks for code
+      overlap: 32  # Less overlap for code
+      primary_strategy: fixed_size
+      secondary_strategy: sentence_based
+    
+    image_ocr:
+      chunk_size: 512
+      overlap: 64
+      primary_strategy: paragraph_based
+      secondary_strategy: fixed_size
+    
+    audio_transcript:
+      chunk_size: 512
+      overlap: 96  # More overlap for transcripts
+      primary_strategy: paragraph_based
+      secondary_strategy: sentence_based
+    
+    video_transcript:
+      chunk_size: 512
+      overlap: 96  # More overlap for transcripts
+      primary_strategy: paragraph_based
+      secondary_strategy: sentence_based
+  
+  # Quality metrics
+  quality_metrics:
+    enabled: true
+    track_coherence: false  # Requires embeddings
+    track_boundary_accuracy: false  # Requires ground truth
+    track_retrieval_hit_rate: false  # Requires retrieval testing

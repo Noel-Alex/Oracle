@@ -307,7 +307,7 @@
 - Cost is reasonable for investigation workloads
 
 **Alternatives Considered:**
-- **qwen3:30b (local):** Good quality, but exceeds 16GB VRAM and requires CPU offload
+- **qwen3:30b (local):** Good quality, but exceeds 12GB VRAM and requires CPU offload
 - **llama3:70b (local):** Excellent quality, but requires 40GB+ VRAM
 - **qwen3:8b (local):** Fits in VRAM, but lower reasoning quality
 
@@ -338,7 +338,7 @@
 **Rationale:**
 - Cost-effective (no API costs)
 - Sufficient quality for extraction tasks
-- Fits comfortably in 16GB VRAM (~5GB)
+- Fits comfortably in 12GB VRAM (~5GB)
 - Fast inference
 - Privacy (data stays local)
 - Can run overnight without cost concerns
@@ -542,7 +542,7 @@
 
 **Status:** ⏳ Pending  
 **Category:** Resource Management  
-**Context:** RTX 4080 has 16GB VRAM, need to manage contention between services.
+**Context:** RTX 4080 has 12GB VRAM, need to manage contention between services.
 
 **Options:**
 1. **Time-slice with mutex:** Services acquire GPU lock, release when done
@@ -704,7 +704,7 @@
 **Rationale:**
 - infinity-emb: ~1GB static, ~2GB peak
 - GLiNER2: ~1GB static, ~3GB peak
-- Total: ~3GB static, ~7GB peak (fits in 16GB VRAM)
+- Total: ~3GB static, ~7GB peak (fits in 12GB VRAM)
 - Simultaneous batch processing could exceed VRAM
 
 **Priority Levels:**

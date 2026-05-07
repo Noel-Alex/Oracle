@@ -1,0 +1,16 @@
+This is a sample text file for testing the ORACLE ingestion pipeline.
+
+The quick brown fox jumps over the lazy dog. This sentence contains all the letters of the English alphabet and is commonly used for testing.
+
+Artificial Intelligence (AI) is transforming many industries. Machine learning, a subset of AI, enables computers to learn from data without being explicitly programmed.
+
+Key concepts in AI:
+- Neural Networks
+- Deep Learning
+- Natural Language Processing
+- Computer Vision
+- Reinforcement Learning
+
+The field of AI has seen rapid progress in recent years, with applications ranging from healthcare to finance to transportation.
+
+This document should be parsed correctly by the ingestion pipeline and chunked into meaningful segments.

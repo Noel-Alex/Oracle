@@ -57,7 +57,7 @@ ORACLE is a complex system with multiple moving parts. This document identifies 
 **Risk Score:** 15 (HIGH)
 
 **Description:**
-The RTX 4080 has 16GB VRAM. Running infinity-emb (0.6GB), qwen3:8b (5GB), and 3d-force-graph (1-2GB) simultaneously could exceed available VRAM, causing OOM errors and service failures.
+The RTX 4080 has 12GB VRAM. Running infinity-emb (0.6GB), qwen3:8b (5GB), and 3d-force-graph (1-2GB) simultaneously could exceed available VRAM, causing OOM errors and service failures.
 
 **Mitigation Strategies:**
 
@@ -65,13 +65,13 @@ The RTX 4080 has 16GB VRAM. Running infinity-emb (0.6GB), qwen3:8b (5GB), and 3d
    - Implement asyncio.Lock for GPU access
    - Services acquire lock before GPU operations
    - Time-slice between services
-The RTX 4080 has 16GB VRAM. Running infinity-emb (~1GB), GLiNER2 (~1GB), and 3d-force-graph (1-2GB) simultaneously could exceed available VRAM, causing OOM errors and service failures.
+The RTX 4080 has 12GB VRAM. Running infinity-emb (~1GB), GLiNER2 (~1GB), and 3d-force-graph (1-2GB) simultaneously could exceed available VRAM, causing OOM errors and service failures.
 
 **Mitigation:**
 - Use GPU mutex (asyncio.Lock with priority queue) to time-slice between services
 - Use GLiNER2 for extraction (~1GB static, ~3GB peak)
 - Use jina-embeddings-v5-text-small for embeddings (~1GB static, ~2GB peak)
-- Total static: ~3GB, Total peak: ~7GB (fits in 16GB VRAM)
+- Total static: ~3GB, Total peak: ~7GB (fits in 12GB VRAM)
 
 3. **Monitoring and Alerts**
    - Monitor VRAM usage with nvidia-smi

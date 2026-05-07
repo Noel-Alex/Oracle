@@ -66,7 +66,7 @@ ORACLE is a **production-grade** autonomous research system that:
 
 | Component | Spec | Validation |
 |-----------|------|------------|
-| GPU | RTX 4080 (16GB VRAM) | ✅ Sufficient for embeddings + visualization |
+| GPU | RTX 4080 (12GB VRAM) | ✅ Sufficient for embeddings + visualization |
 | CPU | i9-13900HX (24 cores) | ✅ Excellent for parallel parsing |
 | RAM | 32GB DDR5 | ✅ Sufficient for services; corpus must stream |
 | Storage | 500GB+ free | ✅ Required for 300GB corpus + indexes |
