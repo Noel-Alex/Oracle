@@ -56,6 +56,16 @@ class ParsedDocument:
     success: bool
     error: Optional[str] = None
 
+    @property
+    def text(self) -> str:
+        """Alias for content for backward compatibility."""
+        return self.content
+
+    @property
+    def char_count(self) -> int:
+        """Character count of the document content."""
+        return len(self.content)
+
 
 class DocumentParser:
     """

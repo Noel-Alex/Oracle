@@ -117,6 +117,16 @@ class ParsedDocument:
     parse_time_seconds: float = 0.0
     warnings: List[str] = field(default_factory=list)
 
+    @property
+    def text(self) -> str:
+        """Alias for content for backward compatibility."""
+        return self.content
+
+    @property
+    def char_count(self) -> int:
+        """Character count of the document content."""
+        return len(self.content)
+
 
 class ParserProgress:
     """Progress tracking for parsing operations."""

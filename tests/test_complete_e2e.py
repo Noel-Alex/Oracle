@@ -192,7 +192,7 @@ async def run_complete_e2e_test(
     for file_path, parse_result in parsed_documents.items():
         try:
             chunk_start = time.time()
-            chunks = chunker.chunk(parse_result.text, file_id=Path(file_path).name)
+            chunks = await chunker.chunk(parse_result.text, document_id=Path(file_path).name)
             chunk_time = time.time() - chunk_start
             
             all_chunks.extend(chunks)
@@ -222,15 +222,15 @@ async def run_complete_e2e_test(
     
     for chunk in all_chunks:
         try:
-            result = entity_worker.extract_entities(chunk.text, chunk_id=chunk.chunk_id)
-            
+            result = await entity_worker.extract(chunk.text, chunk_id=chunk.metadata.chunk_id)
+
             if result.success:
                 all_entities.extend(result.entities)
             else:
-                entity_extraction_errors.append(f"{chunk.chunk_id}: {result.error}")
-                
+                entity_extraction_errors.append(f"{chunk.metadata.chunk_id}: {result.error}")
+
         except Exception as e:
-            entity_extraction_errors.append(f"{chunk.chunk_id}: {e}")
+            entity_extraction_errors.append(f"{chunk.metadata.chunk_id}: {e}")
     
     if entity_extraction_errors:
         print(f"\n⚠️  Entity extraction errors: {len(entity_extraction_errors)}")
@@ -263,19 +263,19 @@ async def run_complete_e2e_test(
         try:
             result = await embedding_worker.embed(
                 text=chunk.text,
-                chunk_id=chunk.chunk_id,
+                chunk_id=chunk.metadata.chunk_id,
                 metadata={
-                    "file_path": chunk.file_id,
-                    "chunk_index": chunk.chunk_index,
+                    "file_path": chunk.metadata.source_document,
+                    "chunk_index": chunk.metadata.chunk_index,
                     "text_length": len(chunk.text),
                 },
             )
-            
+
             if not result.success:
-                embedding_errors.append(f"{chunk.chunk_id}: {result.error}")
-                
+                embedding_errors.append(f"{chunk.metadata.chunk_id}: {result.error}")
+
         except Exception as e:
-            embedding_errors.append(f"{chunk.chunk_id}: {e}")
+            embedding_errors.append(f"{chunk.metadata.chunk_id}: {e}")
     
     if embedding_errors:
         print(f"\n⚠️  Embedding errors: {len(embedding_errors)}")
