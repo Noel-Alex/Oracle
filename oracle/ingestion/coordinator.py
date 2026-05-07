@@ -510,68 +510,94 @@ class IngestionCoordinator:
         )
     
     async def _run_embedding(self) -> None:
-        """Run embedding generation stage."""
+        """Run embedding generation stage with batch processing."""
         logger.info("embedding_stage_started")
         self._stage = IngestionStage.EMBEDDING
-        
+
         start_time = time.time()
-        
-        # Generate embeddings
-        for chunk in self._chunks:
-            if self._cancelled:
-                raise Exception("Ingestion cancelled")
-            
-            try:
-                result = await self._embedding_worker.embed(
-                    chunk.text,
-                    chunk.metadata.chunk_id,
-                    metadata={
-                        "document_id": chunk.metadata.source_document,
-                        "chunk_index": chunk.metadata.chunk_index,
-                    },
-                )
-                self._embeddings.append(result)
-                self._stats.chunks_embedded += 1
-            except Exception as e:
-                logger.error("embedding_failed", chunk_id=chunk.metadata.chunk_id, error=str(e))
-                self._stats.errors.append(f"Embedding failed for {chunk.metadata.chunk_id}: {e}")
-        
+
+        # Batch process embeddings for maximum throughput
+        # This is the KEY OPTIMIZATION - process all chunks in batches instead of one at a time
+        chunks_data = [
+            (chunk.text, chunk.metadata.chunk_id, {
+                "document_id": chunk.metadata.source_document,
+                "chunk_index": chunk.metadata.chunk_index,
+            })
+            for chunk in self._chunks
+        ]
+
+        # Use batch processing from embedding pool
+        from oracle.ingestion.embedding import AsyncEmbeddingPool
+        embedding_pool = AsyncEmbeddingPool(
+            max_workers=self.config.max_workers,
+            worker_config={
+                "model_name": self.config.embedding_model,
+                "embedding_dim": self.config.embedding_dim,
+                "batch_size": self.config.embedding_batch_size,
+                "timeout_seconds": self.config.embedding_timeout,
+            },
+        )
+
+        results = await embedding_pool.embed_batch(
+            chunks_data,
+            batch_size=self.config.embedding_batch_size,
+        )
+        self._embeddings.extend(results)
+        self._stats.chunks_embedded += len(results)
+
         elapsed = time.time() - start_time
         self._stats.embedding_time_seconds = elapsed
-        
+
         logger.info(
             "embedding_stage_completed",
             chunks_embedded=self._stats.chunks_embedded,
             elapsed_time_seconds=elapsed,
+            throughput_chunks_per_sec=self._stats.chunks_embedded / elapsed if elapsed > 0 else 0,
         )
     
     async def _run_entity_extraction(self) -> None:
-        """Run entity extraction stage."""
+        """Run entity extraction stage with batch processing."""
         logger.info("entity_extraction_stage_started")
         self._stage = IngestionStage.ENTITY_EXTRACTION
-        
+
         start_time = time.time()
-        
-        # Extract entities
-        for chunk in self._chunks:
-            if self._cancelled:
-                raise Exception("Ingestion cancelled")
-            
-            try:
-                result = await self._entity_worker.extract(chunk.text, chunk.metadata.chunk_id)
-                self._entities.extend(result.entities)
-                self._stats.entities_extracted += len(result.entities)
-            except Exception as e:
-                logger.error("entity_extraction_failed", chunk_id=chunk.metadata.chunk_id, error=str(e))
-                self._stats.errors.append(f"Entity extraction failed for {chunk.metadata.chunk_id}: {e}")
-        
+
+        # Batch process entity extraction for maximum throughput
+        # This is the KEY OPTIMIZATION - process all chunks in batches instead of one at a time
+        chunks_data = [
+            (chunk.text, chunk.metadata.chunk_id)
+            for chunk in self._chunks
+        ]
+
+        # Use batch processing from entity extraction pool
+        from oracle.ingestion.entity_extraction_optimized import AsyncEntityExtractionPool
+        entity_pool = AsyncEntityExtractionPool(
+            max_workers=self.config.max_workers,
+            worker_config={
+                "model_name": self.config.entity_extraction_model,
+                "batch_size": self.config.entity_extraction_batch_size,
+                "timeout_seconds": self.config.entity_extraction_timeout,
+                "entity_types": self.config.entity_extraction_types,
+            },
+            batch_size=self.config.entity_extraction_batch_size,
+        )
+
+        results = await entity_pool.extract_batch(
+            chunks_data,
+            batch_size=self.config.entity_extraction_batch_size,
+        )
+        for result in results:
+            self._entities.extend(result.entities)
+            self._stats.entities_extracted += len(result.entities)
+
         elapsed = time.time() - start_time
         self._stats.entity_extraction_time_seconds = elapsed
-        
+
         logger.info(
             "entity_extraction_stage_completed",
             entities_extracted=self._stats.entities_extracted,
             elapsed_time_seconds=elapsed,
+            throughput_chunks_per_sec=len(results) / elapsed if elapsed > 0 else 0,
         )
     
     async def _run_vector_storage(self) -> None:

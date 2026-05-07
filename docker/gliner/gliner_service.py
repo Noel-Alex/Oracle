@@ -107,28 +107,35 @@ async def extract_entities(req: EntityExtractionRequest):
         raise HTTPException(status_code=503, detail="Model not loaded")
 
     t0 = time.time()
-    results: List[ExtractionResult] = []
 
-    for idx, text in enumerate(req.texts):
-        try:
-            entities_data = model.predict_entities(
-                text, req.labels, threshold=req.threshold, flat_ner=req.flat_ner
-            )
-            entities = []
-            for e in entities_data:
-                entities.append(
-                    Entity(
-                        text=e["text"],
-                        label=e["label"],
-                        score=e["score"],
-                        start=e["start"],
-                        end=e["end"],
-                    )
+    # Use batched inference instead of sequential processing
+    # This is the key optimization - process all texts in one GPU call
+    try:
+        entities_batch = model.inference(
+            texts=req.texts,
+            labels=req.labels,
+            flat_ner=req.flat_ner,
+            threshold=req.threshold,
+            batch_size=len(req.texts),
+        )
+    except Exception as exc:
+        log.error("Batch inference failed: %s", exc)
+        raise HTTPException(status_code=500, detail=f"Batch inference failed: {exc}")
+
+    results: List[ExtractionResult] = []
+    for idx, entities_data in enumerate(entities_batch):
+        entities = []
+        for e in entities_data:
+            entities.append(
+                Entity(
+                    text=e["text"],
+                    label=e["label"],
+                    score=e["score"],
+                    start=e["start"],
+                    end=e["end"],
                 )
-            results.append(ExtractionResult(text_index=idx, entities=entities))
-        except Exception as exc:
-            log.error("Error on text %d: %s", idx, exc)
-            results.append(ExtractionResult(text_index=idx, entities=[]))
+            )
+        results.append(ExtractionResult(text_index=idx, entities=entities))
 
     total_ms = (time.time() - t0) * 1000
     return EntityExtractionResponse(

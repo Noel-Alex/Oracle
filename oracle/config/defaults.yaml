@@ -41,15 +41,15 @@ qdrant:
 embedding:
   host: localhost
   port: 7997
-  model: jinaai/jina-embeddings-v5-text-small
-  dimension: 1024
+  model: jinaai/jina-embeddings-v5-text-small-retrieval
+  dimension: 256
   batch_size: 128
   timeout: 120
 
 # Entity Extraction Configuration
 entity_extraction:
   host: localhost
-  port: 8000
+  port: 8001
   model: urchade/gliner_multi-v2.1
   device: cuda
   batch_size: 128

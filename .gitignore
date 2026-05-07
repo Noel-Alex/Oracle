@@ -59,6 +59,8 @@ logs/
 tests/*_results.json
 tests/benchmark_results.json
 tests/comprehensive_throughput_results.json
+tests/e2e_test_output/
+tests/full_pipeline_test_output/
 
 # Temporary files
 *.tmp
@@ -86,3 +88,12 @@ Thumbs.db
 test_corpus_text_only/
 oracle.egg-info/
 __version__.py.bak
+
+# Data and models
+data/
+models/
+
+# Reports and temp
+reports/
+temp/
+STATUS_SUMMARY.md
