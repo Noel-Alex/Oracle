@@ -792,7 +792,12 @@ chunking_chunk_overlap = 64
 **Description:** Fix NVIDIA driver and CUDA configuration to enable GPU acceleration
 
 **Steps:**
-- [ ] Fix NVIDIA driver/library version mismatch
+- [x] Diagnose CUDA/GPU configuration issues
+- [x] Identify root cause (driver/library version mismatch)
+- [x] Create diagnostic script (fix_cuda_gpu.sh)
+- [x] Create fix guide (CUDA_FIX_GUIDE.md)
+- [ ] Update NVIDIA driver to version 580.159 or higher
+- [ ] Reboot system
 - [ ] Verify CUDA is available in PyTorch
 - [ ] Test GLiNER model on GPU
 - [ ] Test embedding model on GPU
@@ -805,21 +810,43 @@ chunking_chunk_overlap = 64
 - [ ] GPU performance validated
 
 **Expected Impact:**
-- Entity extraction: 0.799 → 650+ chunks/second (800x improvement)
+- Entity extraction: 0.799 → 650+ chunks/second (813x improvement)
 - Embeddings: 47.96 → 3,500+ chunks/second (73x improvement)
 - Overall pipeline: 1+ → 10+ docs/second (10x improvement)
 
 **Current Issues:**
 - PyTorch error 804: forward compatibility was attempted on non supported HW
-- NVIDIA driver/library version mismatch (NVML: 580.159)
+- NVIDIA driver version: 580.142
+- NVML library version: 580.159
+- Driver/library version mismatch
 - CUDA not available in PyTorch
 - GLiNER running on CPU instead of GPU
+
+**Diagnostic Results:**
+- PyTorch version: 2.11.0+cu130 (compiled for CUDA 13.0)
+- CUDA compiled version: 13.0
+- cuDNN version: 91900
+- CUDA available: False ❌
+- Error: Error 804: forward compatibility was attempted on non supported HW
+
+**Root Cause:**
+NVIDIA driver version (580.142) is incompatible with CUDA 13.0. Driver needs to be updated to at least version 580.159.
+
+**Fix Instructions:**
+1. Download NVIDIA driver from: https://www.nvidia.com/Download/index.aspx
+2. Select: RTX 4080, Linux 64-bit, CUDA 13.0
+3. Install driver version 580.159 or higher
+4. Reboot system
+5. Verify CUDA availability: `python -c "import torch; print(torch.cuda.is_available())"`
+6. See CUDA_FIX_GUIDE.md for detailed instructions
 
 **Notes:**
 - User has RTX 4080 with CUDA 13.0
 - PyTorch version: 2.11.0+cu130
 - Need to update NVIDIA driver to match CUDA 13.0
 - Once fixed, GPU acceleration should provide massive performance improvements
+- Diagnostic script available: fix_cuda_gpu.sh
+- Detailed fix guide available: CUDA_FIX_GUIDE.md
 
 ---
 
