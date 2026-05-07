@@ -1,22 +1,27 @@
-version: '3.8'
+# ORACLE Docker Compose
+# GPU-accelerated services for the ingestion pipeline
+#
+# Services:
+#   tei-emb    — Text Embeddings Inference (jina-embeddings-v5)
+#   gliner     — GLiNER2 Entity Extraction (GPU)
+#   qdrant     — Vector database
+#
+# Usage:
+#   docker compose up -d                # start all
+#   docker compose up -d gliner         # start GLiNER only
+#   docker compose logs -f gliner       # follow logs
+#   docker compose down                 # stop all
+
+version: "3.9"
 
 services:
-  # TEI (Text Embeddings Inference) Service
-  tei:
-    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.5.0
-    # For GPU support, use: ghcr.io/huggingface/text-embeddings-inference:cuda-1.5.0
-    container_name: oracle-tei
-    ports:
-      - "8080:80"
-    environment:
-      - MODEL_ID=jinaai/jina-embeddings-v5-text-small-retrieval
-      - MAX_BATCH_TOKENS=64000
-      - MAX_BATCH_SIZE=64
-      - MAX_CLIENT_BATCH_SIZE=64
-      - MAX_TOTAL_TOKENS=131072
-      - HF_TOKEN=${HF_TOKEN:-}
-    volumes:
-      - tei-cache:/data
+  # -----------------------------------------------------------------------
+  # Text Embeddings Inference (TEI)
+  # GPU-accelerated embeddings via HuggingFace text-embeddings-inference
+  # -----------------------------------------------------------------------
+  tei-emb:
+    image: ghcr.io/huggingface/text-embeddings-inference:cuda-1.9
+    container_name: tei-emb
     deploy:
       resources:
         reservations:
@@ -24,20 +29,73 @@ services:
             - driver: nvidia
               count: 1
               capabilities: [gpu]
+    environment:
+      - HUGGINGFACE_HUB_CACHE=/data
+      - NVIDIA_VISIBLE_DEVICES=all
+    volumes:
+      - tei_data:/data
+    ports:
+      - "7997:80"
+    command:
+      - --model-id
+      - jinaai/jina-embeddings-v5-text-small
+      - --dtype
+      - float16
+      - --max-client-batch-size
+      - "128"
+      - --max-concurrent-requests
+      - "32"
+    restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:80/health"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 40s
-    restart: unless-stopped
-    networks:
-      - oracle-network
 
+  # -----------------------------------------------------------------------
+  # GLiNER2 Entity Extraction Service
+  # GPU-accelerated Named Entity Recognition (NER)
+  # -----------------------------------------------------------------------
+  gliner:
+    build:
+      context: ./docker/gliner
+      dockerfile: Dockerfile
+    image: oracle-gliner:latest
+    container_name: oracle-gliner
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    environment:
+      - GLINER_MODEL=urchade/gliner_multi-v2.1
+      - GLINER_HOST=0.0.0.0
+      - GLINER_PORT=8000
+      - NVIDIA_VISIBLE_DEVICES=all
+      - HF_HOME=/cache
+    volumes:
+      - gliner_cache:/cache
+      - gliner_data:/data
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # -----------------------------------------------------------------------
   # Qdrant Vector Database
+  # Stores embeddings with metadata for similarity search
+  # -----------------------------------------------------------------------
   qdrant:
     image: qdrant/qdrant:v1.12.0
     container_name: oracle-qdrant
+    volumes:
+      - qdrant_storage:/qdrant/storage
     ports:
       - "6333:6333"
       - "6334:6334"
@@ -45,149 +103,15 @@ services:
       - QDRANT__SERVICE__GRPC_PORT=6334
       - QDRANT__SERVICE__HTTP_PORT=6333
       - QDRANT__LOG_LEVEL=INFO
-      - QDRANT__STORAGE__OPTIMIZERS__INDEXING_THRESHOLD=20000
-    volumes:
-      - qdrant-storage:/qdrant/storage
+    restart: unless-stopped
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:6333/health"]
+      test: ["CMD", "curl", "-f", "http://localhost:6333/healthz"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 40s
-    restart: unless-stopped
-    networks:
-      - oracle-network
-
-  # Redis (for caching and job queue)
-  redis:
-    image: redis:7.2-alpine
-    container_name: oracle-redis
-    ports:
-      - "6379:6379"
-    command: redis-server --appendonly yes --maxmemory 2gb --maxmemory-policy allkeys-lru
-    volumes:
-      - redis-data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
-    restart: unless-stopped
-    networks:
-      - oracle-network
-
-  # PostgreSQL (for metadata and graph database)
-  postgres:
-    image: postgres:16-alpine
-    container_name: oracle-postgres
-    ports:
-      - "5432:5432"
-    environment:
-      - POSTGRES_USER=oracle
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-oracle_password}
-      - POSTGRES_DB=oracle
-      - POSTGRES_INITDB_ARGS=--encoding=UTF8 --lc-collate=C --lc-ctype=C
-    volumes:
-      - postgres-data:/var/lib/postgresql/data
-      - ./scripts/init-postgres.sql:/docker-entrypoint-initdb.d/init.sql
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U oracle"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
-    restart: unless-stopped
-    networks:
-      - oracle-network
-
-  # MinIO (for object storage)
-  minio:
-    image: minio/minio:latest
-    container_name: oracle-minio
-    ports:
-      - "9000:9000"
-      - "9001:9001"
-    environment:
-      - MINIO_ROOT_USER=${MINIO_ROOT_USER:-minioadmin}
-      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD:-minioadmin}
-    command: server /data --console-address ":9001"
-    volumes:
-      - minio-data:/data
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
-    restart: unless-stopped
-    networks:
-      - oracle-network
-
-  # Grafana (for monitoring)
-  grafana:
-    image: grafana/grafana:latest
-    container_name: oracle-grafana
-    ports:
-      - "3000:3000"
-    environment:
-      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}
-      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}
-      - GF_INSTALL_PLUGINS=redis-datasource
-    volumes:
-      - grafana-data:/var/lib/grafana
-      - ./scripts/grafana-dashboards:/etc/grafana/provisioning/dashboards
-      - ./scripts/grafana-datasources:/etc/grafana/provisioning/datasources
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:3000/api/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
-    restart: unless-stopped
-    networks:
-      - oracle-network
-
-  # Prometheus (for metrics collection)
-  prometheus:
-    image: prom/prometheus:latest
-    container_name: oracle-prometheus
-    ports:
-      - "9090:9090"
-    command:
-      - '--config.file=/etc/prometheus/prometheus.yml'
-      - '--storage.tsdb.path=/prometheus'
-      - '--web.console.libraries=/usr/share/prometheus/console_libraries'
-      - '--web.console.templates=/usr/share/prometheus/consoles'
-    volumes:
-      - prometheus-data:/prometheus
-      - ./scripts/prometheus.yml:/etc/prometheus/prometheus.yml
-    healthcheck:
-      test: ["CMD", "wget", "--spider", "http://localhost:9090/-/healthy"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
-    restart: unless-stopped
-    networks:
-      - oracle-network
 
 volumes:
-  tei-cache:
-    driver: local
-  qdrant-storage:
-    driver: local
-  redis-data:
-    driver: local
-  postgres-data:
-    driver: local
-  minio-data:
-    driver: local
-  grafana-data:
-    driver: local
-  prometheus-data:
-    driver: local
-
-networks:
-  oracle-network:
-    driver: bridge
+  tei_data:
+  gliner_cache:
+  gliner_data:
+  qdrant_storage:

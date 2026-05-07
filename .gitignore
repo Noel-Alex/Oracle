@@ -1,31 +1,24 @@
+# ORACLE .gitignore
+# Prevents junk files from being committed
+
 # Python
 __pycache__/
 *.py[cod]
 *$py.class
 *.so
-.Python
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
 *.egg-info/
-.installed.cfg
+dist/
+build/
 *.egg
+.eggs/
+*.whl
 
 # Virtual environments
 .venv/
 venv/
-ENV/
 env/
-.venv-old/
+.env
+*.env.local
 
 # IDE
 .vscode/
@@ -34,78 +27,62 @@ env/
 *.swo
 *~
 .DS_Store
-
-# Testing
-.pytest_cache/
-.coverage
-htmlcov/
-.tox/
-.nox/
-coverage.xml
-*.cover
-.hypothesis/
-
-# Data and temporary files
-data/
-*.db
-*.sqlite
-*.sqlite3
-*.log
-*.tmp
-*.temp
-test_corpus/
-test_corpus_ground_truth/
-
-# Output directories
-output/
-results/
-logs/
-*.out
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
 
 # Jupyter Notebook
-.ipynb_checkpoints
+.ipynb_checkpoints/
+*.ipynb
 
-# Environment variables
-.env
-.env.local
-.env.*.local
+# pytest
+.pytest_cache/
+htmlcov/
+.coverage
+.coverage.*
+*.cover
 
-# ORACLE specific
-/oracle/data
-/oracle/corpus
-/oracle/investigations
-/oracle/logs
-/oracle/test_corpus
-/oracle/test_corpus_ground_truth
+# mypy
+.mypy_cache/
+.dmypy.json
+dmypy.json
+
+# Logs
+*.log
+logs/
+*.log.*
 
 # Test outputs
-tests/e2e_test_output/
-tests/full_pipeline_test_output/
-tests/test_output/
 tests/*_results.json
 tests/benchmark_results.json
+tests/comprehensive_throughput_results.json
 
-# Documentation drafts (keep only essential ones)
-*_DRAFT.md
-*_NOTES.md
-*_PLAN.md
-*_STATUS.md
-*_UPDATE.md
-*_RESULTS.md
-*_REPORT.md
-*_OPTIMIZATION.md
-*_IMPROVEMENTS.md
-*_FIXES.md
-
-# Temporary markdown files (keep important ones)
-!CHUNKING_ENHANCEMENTS_SUMMARY.md
-!MASTER_TODO.md
-!README.md
-
-# Backup files
+# Temporary files
+*.tmp
+*.temp
 *.bak
 *.backup
+*.swp
+tmp/
+temp/
+
+# Docling models
+*.pt
+*.pth
+*.safetensors
+
+# Docker volumes
+docker/volumes/
 
 # OS
+*.DS_Store
 Thumbs.db
-.DS_Store
+
+# ORACLE specific
+*.md.bak
+test_corpus_text_only/
+oracle.egg-info/
+__version__.py.bak

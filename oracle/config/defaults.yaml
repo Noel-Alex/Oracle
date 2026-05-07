@@ -48,7 +48,9 @@ embedding:
 
 # Entity Extraction Configuration
 entity_extraction:
-  model: fastino/gliner2-base-v1
+  host: localhost
+  port: 8000
+  model: urchade/gliner_multi-v2.1
   device: cuda
   batch_size: 128
   confidence_threshold: 0.5
