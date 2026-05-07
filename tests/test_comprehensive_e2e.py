@@ -117,8 +117,8 @@ async def run_comprehensive_test():
     config = IngestionConfig(
         discovery_root=str(test_corpus_dir),
         discovery_patterns=["**/*.txt", "**/*.md", "**/*.pdf", "**/*.png", "**/*.jpg", "**/*.jpeg", "**/*.wav", "**/*.mp3", "**/*.mp4"],
-        chunking_chunk_size=1024,
-        chunking_chunk_overlap=128,
+        chunking_chunk_size=512,
+        chunking_chunk_overlap=64,
         embedding_model="jinaai/jina-embeddings-v5-text-small-retrieval",
         embedding_dim=1024,
         embedding_batch_size=32,
@@ -156,6 +156,7 @@ async def run_comprehensive_test():
         parser = DocumentParser(
             timeout_seconds=config.parsing_timeout,
             retry_attempts=config.parsing_max_retries,
+            preload_models=True,  # Enable model preloading to eliminate bottleneck
         )
         print("✅ Parser initialized")
         

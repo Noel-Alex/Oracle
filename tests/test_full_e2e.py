@@ -81,8 +81,8 @@ async def run_full_e2e_test():
     config = IngestionConfig(
         discovery_root=str(test_corpus_dir),
         discovery_patterns=["**/*.txt", "**/*.md", "**/*.pdf"],  # Include all file types
-        chunking_chunk_size=1024,
-        chunking_chunk_overlap=128,
+        chunking_chunk_size=512,
+        chunking_chunk_overlap=64,
         embedding_model="jinaai/jina-embeddings-v5-text-small-retrieval",
         embedding_dim=1024,
         embedding_batch_size=32,

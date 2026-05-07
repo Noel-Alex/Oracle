@@ -67,8 +67,8 @@ async def run_complete_e2e_test(
         parsing_timeout=300,
         parsing_max_retries=3,
         chunking_strategy="semantic",
-        chunking_chunk_size=1024,  # Tuned for agent investigation
-        chunking_chunk_overlap=128,  # Increased overlap for better context
+        chunking_chunk_size=512,  # Tuned for agent investigation
+        chunking_chunk_overlap=64,  # Increased overlap for better context
         chunking_max_chunks=10000,
         embedding_model="jinaai/jina-embeddings-v5-text-small-retrieval",
         embedding_dim=1024,

@@ -85,8 +85,8 @@ async def run_full_pipeline_test(
         parsing_timeout=300,
         parsing_max_retries=3,
         chunking_strategy="semantic",
-        chunking_chunk_size=1024,  # Increased for agent investigation
-        chunking_chunk_overlap=128,  # Increased overlap for better context
+        chunking_chunk_size=512,  # Increased for agent investigation
+        chunking_chunk_overlap=64,  # Increased overlap for better context
         chunking_max_chunks=10000,
         embedding_model="Qwen/Qwen3-Embedding-0.6B",
         embedding_dim=1024,
