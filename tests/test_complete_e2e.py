@@ -30,6 +30,8 @@ from oracle.ingestion.coordinator import (
     EmbeddingWorker,
     IngestionConfig,
 )
+from oracle.ingestion.entity_extraction import AsyncEntityExtractionPool
+from oracle.ingestion.embedding import AsyncEmbeddingPool
 
 
 async def run_complete_e2e_test(
@@ -114,6 +116,16 @@ async def run_complete_e2e_test(
             timeout_seconds=config.entity_extraction_timeout,
             entity_types=config.entity_extraction_types,
         )
+        entity_pool = AsyncEntityExtractionPool(
+            max_workers=4,
+            worker_config={
+                "model_name": config.entity_extraction_model,
+                "min_confidence": 0.5,
+                "batch_size": config.entity_extraction_batch_size,
+                "timeout_seconds": config.entity_extraction_timeout,
+                "entity_types": config.entity_extraction_types,
+            },
+        )
         embedding_worker = EmbeddingWorker(
             model_name=config.embedding_model,
             embedding_dim=config.embedding_dim,
@@ -121,6 +133,17 @@ async def run_complete_e2e_test(
             tei_url="http://localhost:7997",
             qdrant_url=config.vector_store_url,
             qdrant_collection=config.vector_store_collection,
+        )
+        embedding_pool = AsyncEmbeddingPool(
+            max_workers=4,
+            worker_config={
+                "model_name": config.embedding_model,
+                "embedding_dim": config.embedding_dim,
+                "batch_size": config.embedding_batch_size,
+                "tei_url": "http://localhost:7997",
+                "qdrant_url": config.vector_store_url,
+                "qdrant_collection": config.vector_store_collection,
+            },
         )
         
         print("✅ All workers initialized successfully")
@@ -225,7 +248,7 @@ async def run_complete_e2e_test(
     
     # Use batch processing for entity extraction
     try:
-        batch_results = await entity_worker.extract_batch(chunk_texts)
+        batch_results = await entity_pool.extract_batch(chunk_texts)
         
         for result in batch_results:
             if result.success:
@@ -277,7 +300,7 @@ async def run_complete_e2e_test(
     
     # Use batch processing for embeddings
     try:
-        batch_results = await embedding_worker.embed_batch(chunk_data, batch_size=32)
+        batch_results = await embedding_pool.embed_batch(chunk_data)
         
         for result in batch_results:
             if not result.success:
