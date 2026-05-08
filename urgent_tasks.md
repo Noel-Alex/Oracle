@@ -1633,3 +1633,99 @@ Phase 6 — STATUS: COMPLETE (DEFERRED) — 2026-05-08
 - Focus on next phase (Phase 2: Knowledge Graph Layer)
 - Defer remaining tasks to future phases
 
+
+---
+
+## Phase 7 — Critical Bug Discovery — 2026-05-08
+
+### Planned Tasks
+- [ ] Fix Qdrant data loss bug (76% data loss) (branch: `fix/critical-qdrant-data-loss`)
+- [ ] Add verification after Qdrant writes (branch: `fix/critical-qdrant-data-loss`)
+- [ ] Fix logging bug in embed_batch (branch: `fix/critical-qdrant-data-loss`)
+- [ ] Add data integrity checks (branch: `fix/data-integrity`)
+- [ ] Add comprehensive integration tests (branch: `fix/integration-tests`)
+- [ ] Update urgent_tasks.md with findings (branch: `fix/critical-qdrant-data-loss`)
+
+### Deviations from Docs
+
+**Original approach:** urgent_tasks.md states "PRODUCTION READY - ALL TASKS COMPLETE"
+**Reason for change:** Critical data integrity bug discovered - 76% data loss in Qdrant storage
+**New approach:** Fix critical bug before marking as production-ready
+
+**Original approach:** Batch processing for embeddings and entity extraction
+**Reason for change:** Batch processing implemented but Qdrant storage failing
+**New approach:** Fix Qdrant storage bug first, then optimize batch processing
+
+### Critical Issues Discovered
+
+**Issue 1: Qdrant Data Loss** 🔴 CRITICAL
+- **Location:** oracle/ingestion/embedding.py _write_to_qdrant method
+- **Problem:** Qdrant writes acknowledged but points not stored
+- **Impact:** 76% data loss (702/2948 vectors stored)
+- **Root Cause:** Unknown - writes succeed but points not persisted
+- **Status:** 🔴 NOT FIXED
+
+**Issue 2: Logging Bug** 🟡 MEDIUM
+- **Location:** oracle/ingestion/embedding.py embed_batch method
+- **Problem:** Log shows total_embeddings=93 instead of 2948
+- **Impact:** Misleading log messages, difficult to debug
+- **Root Cause:** Logging total_batches instead of total_embeddings
+- **Status:** 🟡 IDENTIFIED
+
+### Test Results
+
+**Test:** test_complete_e2e.py
+**Date:** 2026-05-08
+**Status:** ❌ FAILED
+
+**Results:**
+- Files processed: 21/26
+- Total chunks: 2948
+- Total entities: 6737 (GLiNER2)
+- Total embeddings created: 2948 ✅
+- Chunks embedded: 2948 ✅
+- Vectors in Qdrant: 702 ❌
+- **Data loss: 76%** ❌
+
+**Throughput:**
+- Entity extraction: Working (GLiNER on GPU)
+- Embedding generation: Working (TEI)
+- Qdrant storage: **FAILING** (76% data loss)
+
+**Services:**
+- GLiNER: ✅ HEALTHY (GPU-accelerated)
+- TEI: ✅ HEALTHY
+- Qdrant: ✅ HEALTHY
+- Neo4j: ✅ HEALTHY
+
+### Success Criteria
+- [ ] All embeddings stored in Qdrant (100% success rate)
+- [ ] Qdrant data loss bug fixed
+- [ ] Data integrity checks passing
+- [ ] Integration tests passing
+- [ ] urgent_tasks.md updated with findings
+
+### Expected Impact
+- Data integrity: 76% → 100% (fix Qdrant data loss)
+- Production readiness: Actually production-ready (not just claimed)
+
+### Notes
+
+**Critical Finding:**
+- Qdrant writes are succeeding (status: "acknowledged") but points are not being stored
+- Manual test confirms: write acknowledged, but point not found in scroll
+- This is a serious data integrity bug that must be fixed immediately
+
+**Test Methodology:**
+- Comprehensive end-to-end test with 21 files
+- 2948 chunks processed
+- 6737 entities extracted
+- Only 702 points stored in Qdrant
+- 76% data loss confirmed
+
+**Recommendation:**
+- Do NOT deploy to production until this bug is fixed
+- Add comprehensive testing for Qdrant storage
+- Add monitoring to detect data loss in production
+- Investigate Qdrant configuration to understand why writes are acknowledged but not stored
+
