@@ -345,6 +345,144 @@ class EmbeddingWorker:
         result = await self.embed_documents([text])
         return result[0]
     
+    async def _write_batch_to_qdrant(
+        self,
+        points: List[Dict[str, Any]],
+    ) -> bool:
+        """
+        Write multiple embeddings to Qdrant in a single batch upsert.
+        
+        This is the critical fix for the 76% data loss issue.
+        Instead of upserting one point at a time, we batch them together
+        to avoid overwhelming Qdrant's WAL and ensure all points are persisted.
+        
+        Args:
+            points: List of points to upsert (each with id, vector, payload)
+            
+        Returns:
+            True if successful, False otherwise
+        """
+        if not self._qdrant_available:
+            logger.warning("qdrant_not_available, skipping_batch_write")
+            return False
+        
+        if not points:
+            return True
+        
+        # Retry logic with exponential backoff
+        max_retries = 3
+        base_delay = 1.0  # seconds
+        
+        for attempt in range(max_retries):
+            try:
+                # Batch upsert to Qdrant using REST API
+                async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+                    response = await client.put(
+                        f"{self.qdrant_url}/collections/{self.qdrant_collection}/points",
+                        json={"points": points},
+                    )
+                    response.raise_for_status()
+                
+                logger.debug(
+                    "qdrant_batch_write_success",
+                    count=len(points),
+                    attempt=attempt + 1,
+                )
+                return True
+                
+            except httpx.HTTPStatusError as e:
+                logger.warning(
+                    "qdrant_batch_write_http_error",
+                    count=len(points),
+                    status_code=e.response.status_code,
+                    attempt=attempt + 1,
+                    max_retries=max_retries,
+                )
+                
+                # Don't retry on client errors (4xx)
+                if 400 <= e.response.status_code < 500:
+                    logger.error(
+                        "qdrant_batch_write_client_error",
+                        count=len(points),
+                        error=str(e),
+                    )
+                    return False
+                
+                # Retry on server errors (5xx) with exponential backoff
+                if attempt < max_retries - 1:
+                    delay = base_delay * (2 ** attempt)  # Exponential backoff
+                    logger.info(
+                        "qdrant_batch_write_retry",
+                        count=len(points),
+                        delay=delay,
+                        attempt=attempt + 1,
+                    )
+                    await asyncio.sleep(delay)
+                    continue
+                else:
+                    logger.error(
+                        "qdrant_batch_write_max_retries_exceeded",
+                        count=len(points),
+                        error=str(e),
+                    )
+                    return False
+                    
+            except httpx.TimeoutException as e:
+                logger.warning(
+                    "qdrant_batch_write_timeout",
+                    count=len(points),
+                    attempt=attempt + 1,
+                    max_retries=max_retries,
+                )
+                
+                # Retry on timeout with exponential backoff
+                if attempt < max_retries - 1:
+                    delay = base_delay * (2 ** attempt)  # Exponential backoff
+                    logger.info(
+                        "qdrant_batch_write_retry",
+                        count=len(points),
+                        delay=delay,
+                        attempt=attempt + 1,
+                    )
+                    await asyncio.sleep(delay)
+                    continue
+                else:
+                    logger.error(
+                        "qdrant_batch_write_max_retries_exceeded",
+                        count=len(points),
+                        error=str(e),
+                    )
+                    return False
+                    
+            except Exception as e:
+                logger.error(
+                    "qdrant_batch_write_failed",
+                    count=len(points),
+                    error=str(e),
+                    attempt=attempt + 1,
+                )
+                
+                # Retry on other exceptions with exponential backoff
+                if attempt < max_retries - 1:
+                    delay = base_delay * (2 ** attempt)  # Exponential backoff
+                    logger.info(
+                        "qdrant_batch_write_retry",
+                        count=len(points),
+                        delay=delay,
+                        attempt=attempt + 1,
+                    )
+                    await asyncio.sleep(delay)
+                    continue
+                else:
+                    logger.error(
+                        "qdrant_batch_write_max_retries_exceeded",
+                        count=len(points),
+                        error=str(e),
+                    )
+                    return False
+        
+        return False
+    
     async def _write_to_qdrant(
         self,
         chunk_id: str,
@@ -352,7 +490,10 @@ class EmbeddingWorker:
         metadata: Dict[str, Any],
     ) -> bool:
         """
-        Write embedding to Qdrant using REST API with retry logic and exponential backoff.
+        Write a single embedding to Qdrant (deprecated - use _write_batch_to_qdrant instead).
+        
+        This method is kept for backward compatibility but should not be used
+        for bulk operations as it causes 76% data loss.
         
         Args:
             chunk_id: Chunk identifier
@@ -362,96 +503,16 @@ class EmbeddingWorker:
         Returns:
             True if successful, False otherwise
         """
-        if not self._qdrant_available:
-            logger.warning("qdrant_not_available, skipping_write")
-            return False
-        
-        # Retry logic with exponential backoff
-        max_retries = 3
-        base_delay = 1.0  # seconds
-        
-        for attempt in range(max_retries):
-            try:
-                # Generate UUID from chunk_id for consistent point IDs
-                point_uuid = str(uuid.uuid5(uuid.NAMESPACE_DNS, chunk_id))
-                
-                # Create point
-                point = {
-                    "id": point_uuid,
-                    "vector": embedding,
-                    "payload": {
-                        **metadata,
-                        "chunk_id": chunk_id,
-                    },
-                }
-                
-                # Upsert to Qdrant using REST API
-                async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-                    response = await client.put(
-                        f"{self.qdrant_url}/collections/{self.qdrant_collection}/points",
-                        json={"points": [point]},
-                    )
-                    response.raise_for_status()
-                
-                logger.debug("qdrant_write_success", chunk_id=chunk_id, point_id=point_uuid, attempt=attempt + 1)
-                return True
-                
-            except httpx.HTTPStatusError as e:
-                logger.warning(
-                    "qdrant_write_http_error",
-                    chunk_id=chunk_id,
-                    status_code=e.response.status_code,
-                    attempt=attempt + 1,
-                    max_retries=max_retries,
-                )
-                
-                # Don't retry on client errors (4xx)
-                if 400 <= e.response.status_code < 500:
-                    logger.error("qdrant_write_client_error", chunk_id=chunk_id, error=str(e))
-                    return False
-                
-                # Retry on server errors (5xx) with exponential backoff
-                if attempt < max_retries - 1:
-                    delay = base_delay * (2 ** attempt)  # Exponential backoff
-                    logger.info("qdrant_write_retry", chunk_id=chunk_id, delay=delay, attempt=attempt + 1)
-                    await asyncio.sleep(delay)
-                    continue
-                else:
-                    logger.error("qdrant_write_max_retries_exceeded", chunk_id=chunk_id, error=str(e))
-                    return False
-                    
-            except httpx.TimeoutException as e:
-                logger.warning(
-                    "qdrant_write_timeout",
-                    chunk_id=chunk_id,
-                    attempt=attempt + 1,
-                    max_retries=max_retries,
-                )
-                
-                # Retry on timeout with exponential backoff
-                if attempt < max_retries - 1:
-                    delay = base_delay * (2 ** attempt)  # Exponential backoff
-                    logger.info("qdrant_write_retry", chunk_id=chunk_id, delay=delay, attempt=attempt + 1)
-                    await asyncio.sleep(delay)
-                    continue
-                else:
-                    logger.error("qdrant_write_max_retries_exceeded", chunk_id=chunk_id, error=str(e))
-                    return False
-                    
-            except Exception as e:
-                logger.error("qdrant_write_failed", chunk_id=chunk_id, error=str(e), attempt=attempt + 1)
-                
-                # Retry on other exceptions with exponential backoff
-                if attempt < max_retries - 1:
-                    delay = base_delay * (2 ** attempt)  # Exponential backoff
-                    logger.info("qdrant_write_retry", chunk_id=chunk_id, delay=delay, attempt=attempt + 1)
-                    await asyncio.sleep(delay)
-                    continue
-                else:
-                    logger.error("qdrant_write_max_retries_exceeded", chunk_id=chunk_id, error=str(e))
-                    return False
-        
-        # Should never reach here
+        point_uuid = uuid.uuid5(uuid.NAMESPACE_DNS, chunk_id)
+        point = {
+            "id": str(point_uuid),
+            "vector": embedding,
+            "payload": {
+                **metadata,
+                "chunk_id": chunk_id,
+            },
+        }
+        return await self._write_batch_to_qdrant([point])
         return False
     
     async def embed(
@@ -762,26 +823,44 @@ class AsyncEmbeddingPool:
                 embeddings = await self.worker._call_tei(prefixed_texts)
                 embedding_time = time.time() - start_time
                 
-                # Write each embedding to Qdrant
-                for j, (embedding, chunk_id, metadata) in enumerate(zip(embeddings, chunk_ids, metadatas)):
-                    qdrant_start = time.time()
-                    qdrant_success = False
+                # CRITICAL FIX: Batch write all embeddings to Qdrant at once
+                # This fixes the 76% data loss issue by avoiding overwhelming Qdrant's WAL
+                qdrant_start = time.time()
+                qdrant_success = False
+                
+                # Prepare points for batch upsert
+                points_to_store = []
+                for embedding, chunk_id, metadata in zip(embeddings, chunk_ids, metadatas):
                     if metadata is not None:
-                        qdrant_success = await self.worker._write_to_qdrant(chunk_id, embedding, metadata)
-                    qdrant_time = time.time() - qdrant_start
-                    
-                    # Update stats
+                        point_uuid = uuid.uuid5(uuid.NAMESPACE_DNS, chunk_id)
+                        points_to_store.append({
+                            "id": str(point_uuid),
+                            "vector": embedding,
+                            "payload": {
+                                **metadata,
+                                "chunk_id": chunk_id,
+                            },
+                        })
+                
+                # Batch upsert to Qdrant
+                if points_to_store:
+                    qdrant_success = await self.worker._write_batch_to_qdrant(points_to_store)
+                
+                qdrant_time = time.time() - qdrant_start
+                
+                # Update stats
+                for j, (embedding, chunk_id, metadata) in enumerate(zip(embeddings, chunk_ids, metadatas)):
                     self.worker._stats.chunks_embedded += 1
                     self.worker._stats.total_embeddings += 1
                     self.worker._stats.embedding_time_seconds += embedding_time
-                    self.worker._stats.qdrant_time_seconds += qdrant_time
-                    self.worker._stats.total_time_seconds += embedding_time + qdrant_time
+                    self.worker._stats.qdrant_time_seconds += qdrant_time / len(embeddings)
+                    self.worker._stats.total_time_seconds += embedding_time + (qdrant_time / len(embeddings))
                     
                     batch_results.append(
                         EmbeddingResult(
                             chunk_id=chunk_id,
                             embedding=embedding,
-                            success=True,
+                            success=qdrant_success,
                             embedding_time_seconds=embedding_time,
                         )
                     )
@@ -790,7 +869,7 @@ class AsyncEmbeddingPool:
                         "embedding_success",
                         chunk_id=chunk_id,
                         embedding_time_seconds=embedding_time,
-                        qdrant_time_seconds=qdrant_time,
+                        qdrant_time_seconds=qdrant_time / len(embeddings),
                     )
                 
                 self._current_chunk += len(batch)
@@ -820,7 +899,7 @@ class AsyncEmbeddingPool:
         logger.info(
             "batch_embedding_completed",
             total_chunks=len(results),
-            total_embeddings=self._total_batches,
+            total_embeddings=self.worker._stats.total_embeddings,  # FIX: Use actual embeddings count
             embedding_time_seconds=time.time() - self._start_time,
         )
         

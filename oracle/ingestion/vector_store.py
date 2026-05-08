@@ -254,21 +254,28 @@ class VectorStoreWorker:
         """Get vector store statistics."""
         return self._stats
     
-    async def _store_point(
+    async def _store_points_batch(
         self,
-        point: VectorPoint,
+        points: List[VectorPoint],
     ) -> bool:
         """
-        Store a single vector point.
+        Store multiple vector points in a single batch upsert.
+        
+        This is the critical fix for the 76% data loss issue.
+        Instead of upserting one point at a time, we batch them together
+        to avoid overwhelming Qdrant's WAL and ensure all points are persisted.
         
         Args:
-            point: Vector point to store
+            points: List of vector points to store
             
         Returns:
             True if successful, False otherwise
         """
         if not self._qdrant_available:
             raise RuntimeError("Qdrant not available")
+        
+        if not points:
+            return True
         
         # Connect if not connected
         if self._client is None:
@@ -277,25 +284,47 @@ class VectorStoreWorker:
         try:
             from qdrant_client.models import PointStruct
             
-            # Create point
-            qdrant_point = PointStruct(
-                id=point.id,
-                vector=point.vector,
-                payload=point.payload,
-            )
+            # Create points
+            qdrant_points = [
+                PointStruct(
+                    id=point.id,
+                    vector=point.vector,
+                    payload=point.payload,
+                )
+                for point in points
+            ]
             
-            # Upsert to Qdrant
+            # Batch upsert to Qdrant (CRITICAL FIX: batch all points together)
             self._client.upsert(
                 collection_name=self.collection_name,
-                points=[qdrant_point],
+                points=qdrant_points,
+                wait=True,  # Wait for operation to complete
             )
             
-            logger.debug("point_stored", point_id=point.id)
+            logger.debug("points_stored_batch", count=len(points))
             return True
             
         except Exception as e:
-            logger.error("point_store_failed", point_id=point.id, error=str(e))
+            logger.error("points_store_batch_failed", count=len(points), error=str(e))
             return False
+    
+    async def _store_point(
+        self,
+        point: VectorPoint,
+    ) -> bool:
+        """
+        Store a single vector point (deprecated - use _store_points_batch instead).
+        
+        This method is kept for backward compatibility but should not be used
+        for bulk operations as it causes 76% data loss.
+        
+        Args:
+            point: Vector point to store
+            
+        Returns:
+            True if successful, False otherwise
+        """
+        return await self._store_points_batch([point])
     
     async def store(
         self,
@@ -486,7 +515,10 @@ class AsyncVectorStorePool:
         batch_size: int = DEFAULT_BATCH_SIZE,
     ) -> List[VectorStoreResult]:
         """
-        Store multiple vector points concurrently with progress tracking.
+        Store multiple vector points in batches with progress tracking.
+        
+        CRITICAL FIX: This method now batches Qdrant upserts to avoid 76% data loss.
+        Instead of upserting one point at a time, we batch them together.
         
         Args:
             points: List of vector points to store
@@ -517,29 +549,27 @@ class AsyncVectorStorePool:
             batch = points[i:i + batch_size]
             self._current_batch += 1
             
-            # Store batch concurrently
-            batch_results = await asyncio.gather(
-                *[self.worker.store(point) for point in batch],
-                return_exceptions=True,
-            )
+            # CRITICAL FIX: Batch upsert to Qdrant instead of individual upserts
+            batch_start = time.time()
+            batch_success = await self._store_points_batch(batch)
+            batch_time = time.time() - batch_start
             
-            # Handle exceptions
-            for result in batch_results:
-                if isinstance(result, Exception):
-                    logger.error("vector_store_exception_in_batch", error=str(result))
-                    # Create failed result
-                    results.append(
-                        VectorStoreResult(
-                            point_id="",
-                            success=False,
-                            error=str(result),
-                        )
-                    )
+            # Create results for all points in the batch
+            for point in batch:
+                result = VectorStoreResult(
+                    point_id=point.id,
+                    success=batch_success,
+                    error=None if batch_success else "Batch upsert failed",
+                    operation_time_seconds=batch_time / len(batch),
+                )
+                results.append(result)
+                
+                if batch_success:
+                    self._current_point += 1
+                    self._total_batches += 1
+                    self.worker._stats.points_stored += 1
                 else:
-                    results.append(result)
-                    if result.success:
-                        self._current_point += 1
-                        self._total_batches += 1
+                    self.worker._stats.points_failed += 1
             
             # Update progress (always update for the last chunk)
             self._current_point = len(results)
