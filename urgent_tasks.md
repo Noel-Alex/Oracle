@@ -1918,3 +1918,144 @@ Phase 6 — STATUS: COMPLETE (DEFERRED) — 2026-05-08
 - All embeddings being generated successfully (2948 total)
 - Need to verify 100% data integrity (2948 vectors stored)
 
+
+---
+
+## Phase 9 — Data Loss Resolution — 2026-05-13
+
+### Planned Tasks
+- [ ] Verify Qdrant persistence settings and disk usage (branch: `fix/qdrant-persistence-issue`)
+- [ ] Add detailed logging before and after each Qdrant write (branch: `fix/qdrant-logging`)
+- [ ] Add logging to track total vectors in collection over time (branch: `fix/qdrant-logging`)
+- [ ] Test with single worker to eliminate race conditions (branch: `fix/qdrant-race-condition`)
+- [ ] Verify collection recreation logic and timing (branch: `fix/qdrant-collection-recreation`)
+- [ ] Test with smaller dataset (100 vectors) to isolate issue (branch: `test/qdrant-small-dataset`)
+- [ ] Check Qdrant configuration and limits (branch: `fix/qdrant-configuration`)
+- [ ] Verify 100% data integrity (2948 vectors stored) (branch: `test/qdrant-data-integrity`)
+- [ ] Add data integrity checks and validation (branch: `feature/data-integrity-checks`)
+- [ ] Update urgent_tasks.md with resolution details (branch: `fix/qdrant-data-loss`)
+
+### Deviations from Docs
+
+**Original approach:** urgent_tasks.md states "E2E test running successfully with 256-dimensional embeddings" and "Need to verify 100% data integrity"
+**Reason for change:** Despite dimension fix (256), data loss persists at 76% (702/2948 vectors stored). All batch writes report success but data is not being persisted.
+**New approach:** Systematic investigation following HANDOFF.md priorities - verify persistence, add detailed logging, test with single worker, verify collection recreation logic, test with smaller dataset.
+
+**Original approach:** Trust Qdrant write success responses
+**Reason for change:** All 93 batch writes report success but only 702 vectors stored. Cannot trust success responses.
+**New approach:** Add verification after each write, track collection state over time, investigate why writes succeed but data is lost.
+
+**Original approach:** Use multi-worker processing for performance
+**Reason for change:** Multi-worker processing may be causing race conditions or write conflicts
+**New approach:** Test with single worker first to eliminate race conditions, then re-enable multi-workers if issue resolved.
+
+### Critical Issues
+
+**Issue 1: Persistent 76% Data Loss** 🔴 CRITICAL
+- **Location:** Qdrant storage layer
+- **Problem:** Only 702 out of 2,948 vectors stored despite all writes reporting success
+- **Impact:** System cannot be used for production - 76% of data is lost
+- **Root Cause:** Unknown - all investigation so far has not identified the cause
+- **Status:** 🔴 NOT FIXED
+
+**Issue 2: Silent Write Failures** 🔴 CRITICAL
+- **Location:** oracle/ingestion/embedding.py, oracle/ingestion/vector_store.py
+- **Problem:** Qdrant writes return success but vectors are not stored
+- **Impact:** No error reporting, data loss goes undetected until verification
+- **Root Cause:** Unknown - need detailed logging to identify
+- **Status:** 🔴 NOT FIXED
+
+### Investigation Plan (from HANDOFF.md)
+
+**Priority 1: Verify Qdrant Persistence**
+1. Check Qdrant disk usage and storage location
+2. Verify Qdrant persistence settings in docker-compose
+3. Test if data persists after container restart
+4. Check Qdrant memory usage during ingestion
+
+**Priority 2: Add Detailed Logging**
+1. Add logging before and after each Qdrant write
+2. Log the exact number of vectors being written in each batch
+3. Add logging to verify collection state after each write
+4. Add logging to track total vectors in collection over time
+
+**Priority 3: Test with Single Worker**
+1. Run test with max_workers=1 to eliminate race conditions
+2. Compare results with multi-worker test
+3. Verify if issue is related to concurrent writes
+
+**Priority 4: Verify Collection Recreation Logic**
+1. Check if collection is being recreated during test
+2. Verify timing of collection deletion vs. data write
+3. Add logging to track collection lifecycle
+
+**Priority 5: Test with Smaller Dataset**
+1. Create test with smaller dataset (e.g., 100 vectors)
+2. Verify if issue occurs with smaller datasets
+3. Check if issue is scale-related
+
+**Priority 6: Check Qdrant Configuration**
+1. Review Qdrant configuration in docker-compose
+2. Check for any limits or constraints
+3. Verify Qdrant version and compatibility
+
+### Success Criteria
+- [ ] All 2,948 vectors stored in Qdrant (100% data integrity)
+- [ ] Data loss issue resolved (0% data loss)
+- [ ] Detailed logging implemented and working
+- [ ] Root cause identified and documented
+- [ ] Fix implemented and verified
+- [ ] Test passes with 100% data retention
+- [ ] System can handle full 300GB corpus without data loss
+- [ ] urgent_tasks.md updated with resolution details
+
+### Expected Impact
+- Data integrity: 76% → 100% (fix data loss)
+- Production readiness: NOT PRODUCTION READY → PRODUCTION READY
+- Phase 1 (Ingestion Pipeline): BLOCKED → COMPLETE
+- Confidence in system: LOW → HIGH
+
+### Notes
+
+**Current State:**
+- All services healthy (Qdrant, TEI, GLiNER, Neo4j)
+- Embedding generation working (2948 embeddings created)
+- Entity extraction working (6737 entities extracted)
+- Chunking working (2948 chunks created)
+- **Qdrant storage failing** (702/2948 vectors stored)
+- **All batch writes report success** but data is not persisted
+
+**Key Files:**
+- oracle/ingestion/embedding.py - Embedding generation and Qdrant writes
+- oracle/ingestion/vector_store.py - Vector storage and Qdrant interaction
+- tests/test_complete_e2e.py - End-to-end test
+- docker-compose.yml - Qdrant service configuration
+- HANDOFF.md - Comprehensive investigation document
+
+**Test Commands:**
+```bash
+# Run full E2E test
+cd /home/nol/Documents/hermes-projects/oracle
+python tests/test_complete_e2e.py
+
+# Check Qdrant collection info
+curl http://localhost:16333/collections/oracle_embeddings
+
+# Check Qdrant logs
+docker logs oracle-qdrant --tail 100
+
+# Check Qdrant disk usage
+docker exec oracle-qdrant du -sh /qdrant/storage
+
+# Restart Qdrant
+docker restart oracle-qdrant
+```
+
+**Recommendation:**
+- Do NOT proceed to Phase 2 (Knowledge Graph Layer) until data loss is fixed
+- Do NOT deploy to production until 100% data integrity is verified
+- Follow systematic investigation plan from HANDOFF.md
+- Add comprehensive logging to track down the issue
+- Test each hypothesis systematically before moving to next
+
+Phase 9 — STATUS: IN PROGRESS — 2026-05-13
