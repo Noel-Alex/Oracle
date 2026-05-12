@@ -185,8 +185,7 @@ class FileDiscoveryWorker:
         
         # Check include patterns
         if self.include_patterns:
-            import fnmatch
-            if not any(fnmatch.fnmatch(path.name, pattern) for pattern in self.include_patterns):
+            if not any(path.match(pattern) for pattern in self.include_patterns):
                 return False
         
         # Check exclude patterns
