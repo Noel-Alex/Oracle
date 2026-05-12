@@ -1809,3 +1809,70 @@ Phase 6 — STATUS: COMPLETE (DEFERRED) — 2026-05-08
 - Need to investigate Qdrant vector dimension error
 - Once Qdrant bug is fixed, verify 100% data integrity
 
+---
+
+## Phase 8 — Qdrant Bug Investigation & Fix — 2026-05-12
+
+### Planned Tasks
+- [ ] Investigate Qdrant count vs scroll API discrepancy (branch: `fix/qdrant-count-scroll-discrepancy`)
+- [ ] Investigate Qdrant vector dimension error (1023 vs 1024) (branch: `fix/qdrant-dimension-error`)
+- [ ] Fix Qdrant configuration or upgrade Qdrant version (branch: `fix/qdrant-upgrade`)
+- [ ] Verify 100% data integrity (2948 vectors stored) (branch: `test/qdrant-data-integrity`)
+- [ ] Add data integrity checks (branch: `feature/data-integrity-checks`)
+- [ ] Add comprehensive integration tests (branch: `test/comprehensive-integration`)
+- [ ] Complete Phase 1 (Ingestion Pipeline) (branch: `complete/phase-1-ingestion`)
+
+### Deviations from Docs
+
+**Original approach:** Use count API for verification
+**Reason for change:** Count API is inaccurate - shows 702 points, scroll API shows 5014+ points
+**New approach:** Investigate Qdrant count vs scroll API discrepancy, determine actual data loss
+
+**Original approach:** Individual Qdrant upserts
+**Reason for change:** 76% data loss due to WAL overflow
+**New approach:** Batch Qdrant upserts with wait=True (already implemented in Phase 7)
+
+**Original approach:** Trust Qdrant count API
+**Reason for change:** Count API is inaccurate - cannot determine actual data loss
+**New approach:** Add data integrity checks to detect data loss, investigate Qdrant bug
+
+### Success Criteria
+- [ ] Qdrant count vs scroll API discrepancy resolved
+- [ ] Qdrant vector dimension error resolved
+- [ ] 100% data integrity verified (2948 vectors stored)
+- [ ] Data integrity checks passing
+- [ ] Integration tests passing
+- [ ] Phase 1 (Ingestion Pipeline) complete
+- [ ] urgent_tasks.md updated with findings
+
+### Expected Impact
+- Data integrity: Unknown → 100% (fix Qdrant bug)
+- Production readiness: NOT PRODUCTION READY → PRODUCTION READY
+- Phase 1 (Ingestion Pipeline): IN PROGRESS → COMPLETE
+
+### Notes
+
+**Critical Issues:**
+- Qdrant count vs scroll API discrepancy - CRITICAL BUG
+- Qdrant vector dimension error (1023 vs 1024) - MEDIUM BUG
+- Cannot determine actual data loss due to Qdrant bug
+- Cannot verify batch upsert fix due to Qdrant bug
+
+**Investigation Plan:**
+1. Check Qdrant version and configuration
+2. Check Qdrant logs for errors
+3. Test Qdrant with simple upserts
+4. Test Qdrant with batch upserts
+5. Compare count API vs scroll API results
+6. Investigate vector dimension mismatch
+7. Fix Qdrant configuration or upgrade Qdrant version
+8. Verify 100% data integrity
+
+**Recommendation:**
+- Do NOT deploy to production until Qdrant bug is fixed
+- Investigate Qdrant count vs scroll API discrepancy
+- Investigate Qdrant vector dimension error
+- Add comprehensive testing for Qdrant storage
+- Add monitoring to detect data loss in production
+- Consider implementing NATS JetStream for service communication (as suggested)
+
