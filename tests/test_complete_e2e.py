@@ -73,7 +73,7 @@ async def run_complete_e2e_test(
         chunking_chunk_overlap=64,  # Increased overlap for better context
         chunking_max_chunks=10000,
         embedding_model="jinaai/jina-embeddings-v5-text-small-retrieval",
-        embedding_dim=1024,
+        embedding_dim=256,  # Truncated from 1024 using Matryoshka model
         embedding_batch_size=32,
         embedding_timeout=300,
         entity_extraction_model="urchade/gliner_multi-v2.1",
