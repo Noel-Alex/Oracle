@@ -379,7 +379,10 @@ class EmbeddingWorker:
                 async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
                     response = await client.put(
                         f"{self.qdrant_url}/collections/{self.qdrant_collection}/points",
-                        json={"points": points},
+                        json={
+                            "points": points,
+                            "wait": True,  # Wait for write to be persisted
+                        },
                     )
                     response.raise_for_status()
                 

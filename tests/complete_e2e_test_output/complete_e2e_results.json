@@ -1,12 +1,12 @@
 {
   "embedding_model": "jinaai/jina-embeddings-v5-text-small-retrieval",
-  "dimension": 1024,
+  "dimension": 256,
   "document_prefix_applied": true,
   "files_processed": 21,
   "total_files": 26,
   "total_chunks": 2948,
   "total_entities": 6737,
-  "vectors_in_qdrant": 0,
+  "vectors_in_qdrant": 702,
   "chunk_size": 512,
   "chunk_overlap": 64,
   "errors": {
