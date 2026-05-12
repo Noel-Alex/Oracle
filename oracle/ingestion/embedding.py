@@ -35,7 +35,7 @@ DEFAULT_MAX_RETRIES = 3
 DEFAULT_RETRY_DELAY_SECONDS = 1.0
 DEFAULT_TIMEOUT_SECONDS = 300
 DEFAULT_WORKERS = 4
-DEFAULT_EMBEDDING_DIM = 1024
+DEFAULT_EMBEDDING_DIM = 256  # Truncated from 1024 using Matryoshka model
 DEFAULT_RATE_LIMIT_PER_SECOND = 100
 
 
@@ -833,9 +833,19 @@ class AsyncEmbeddingPool:
                 for embedding, chunk_id, metadata in zip(embeddings, chunk_ids, metadatas):
                     if metadata is not None:
                         point_uuid = uuid.uuid5(uuid.NAMESPACE_DNS, chunk_id)
+                        # Truncate embedding to 256 dimensions (Matryoshka model)
+                        # jinaai/jina-embeddings-v5-text-small-retrieval supports truncation
+                        # MUST renormalize after truncation for correct cosine similarity
+                        truncated_embedding = embedding[:256]
+                        # Renormalize to unit length
+                        norm = sum(x**2 for x in truncated_embedding) ** 0.5
+                        if norm > 0:
+                            normalized_embedding = [x / norm for x in truncated_embedding]
+                        else:
+                            normalized_embedding = truncated_embedding
                         points_to_store.append({
                             "id": str(point_uuid),
-                            "vector": embedding,
+                            "vector": normalized_embedding,
                             "payload": {
                                 **metadata,
                                 "chunk_id": chunk_id,
