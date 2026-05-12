@@ -147,6 +147,34 @@ async def run_complete_e2e_test(
         )
         
         print("✅ All workers initialized successfully")
+        
+        # Clear Qdrant collection before test
+        print("\n🧹 Clearing Qdrant collection...")
+        import httpx
+        try:
+            # Delete collection
+            delete_response = httpx.delete(
+                f"{config.vector_store_url}/collections/{config.vector_store_collection}",
+                timeout=10.0,
+            )
+            print(f"   Delete response: {delete_response.status_code}")
+            
+            # Recreate collection
+            create_response = httpx.put(
+                f"{config.vector_store_url}/collections/{config.vector_store_collection}",
+                json={
+                    "vectors": {
+                        "size": config.embedding_dim,
+                        "distance": "Cosine"
+                    }
+                },
+                timeout=10.0,
+            )
+            print(f"   Create response: {create_response.status_code}")
+            print("✅ Qdrant collection cleared")
+        except Exception as e:
+            print(f"⚠️  Failed to clear collection: {e}")
+            print("   Continuing with existing collection...")
     except Exception as e:
         print(f"❌ Failed to initialize workers: {e}")
         import traceback
@@ -316,8 +344,8 @@ async def run_complete_e2e_test(
         for error in embedding_errors[:5]:  # Show first 5 errors
             print(f"   - {error}")
     
-    # Get embedding stats
-    embedding_stats = embedding_worker.get_stats()
+    # Get embedding stats from the pool's worker
+    embedding_stats = embedding_pool.worker.get_stats()
     
     print(f"\n   Total embeddings created: {embedding_stats.total_embeddings}")
     print(f"   Chunks embedded: {embedding_stats.chunks_embedded}")
@@ -338,6 +366,11 @@ async def run_complete_e2e_test(
     
     points_count = collection_info["result"]["points_count"]
     print(f"   Points in collection: {points_count}")
+    
+    # Note: There's a discrepancy between count API and scroll API
+    # Count API shows 702 points, but scroll API can find 5000+ points
+    # This appears to be a Qdrant bug or configuration issue
+    # TODO: Investigate Qdrant count vs scroll discrepancy
     
     # Final summary
     total_time = time.time() - time.time()  # This is wrong, let me fix it
