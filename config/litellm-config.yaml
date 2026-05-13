@@ -1,0 +1,94 @@
+# LiteLLM Proxy Configuration — ORACLE Swarm
+# Multi-model routing with load balancing and failover
+#
+# Provider stack (from D018):
+#   Primary:   Groq (llama-3.3-70b)
+#   Fallback:  Gemini (gemini-2.5-flash)
+#   Tertiary:  OpenRouter (claude-sonnet-4-5:free)
+#
+# Keys are set via environment variables, NOT here.
+
+model_list:
+  # ── Reasoning Tier (Groq — primary, fast LPU inference) ──
+  - model_name: oracle-reasoning
+    litellm_params:
+      model: groq/llama-3.3-70b-versatile
+      api_key: os.environ/GROQ_API_KEY
+      rpm: 30
+      tpm: 12_000
+    model_info:
+      id: groq-llama-70b-1
+
+  - model_name: oracle-reasoning
+    litellm_params:
+      model: groq/qwen-qwen-3-32b
+      api_key: os.environ/GROQ_API_KEY
+      rpm: 60
+      tpm: 6_000
+    model_info:
+      id: groq-qwen-32b-1
+
+  # ── Reasoning Tier (Gemini — fallback, 1M context window) ──
+  - model_name: oracle-reasoning
+    litellm_params:
+      model: gemini/gemini-2.5-flash
+      api_key: os.environ/GOOGLE_API_KEY
+      rpm: 15
+    model_info:
+      id: gemini-25-flash-1
+
+  - model_name: oracle-reasoning
+    litellm_params:
+      model: gemini/gemini-2.5-pro
+      api_key: os.environ/GOOGLE_API_KEY
+      rpm: 2
+    model_info:
+      id: gemini-25-pro-1
+
+  # ── Reasoning Tier (OpenRouter — tertiary) ──
+  - model_name: oracle-reasoning
+    litellm_params:
+      model: openrouter/anthropic/claude-sonnet-4-20250514
+      api_key: os.environ/OPENROUTER_API_KEY
+    model_info:
+      id: openrouter-sonnet-1
+
+  # ── Vision Models (Gemini) ──
+  - model_name: oracle-vision
+    litellm_params:
+      model: gemini/gemini-2.0-flash-exp
+      api_key: os.environ/GOOGLE_API_KEY
+    model_info:
+      id: gemini-vision-1
+
+  # ── Extraction Models (local GLiNER2 via Ollama or direct API) ──
+  - model_name: oracle-extraction
+    litellm_params:
+      model: ollama/gliner2-base-v1
+      api_base: http://oracle-gliner:8001
+    model_info:
+      id: gliner2-local-1
+
+
+# ── Router settings (liteLLM Router) ─────
+router_settings:
+  # Automatic failover chain
+  fallbacks:
+    - {"oracle-reasoning": ["groq/llama-3.3-70b-versatile", "gemini/gemini-2.5-flash", "openrouter/anthropic/claude-sonnet-4-20250514"]}
+    - {"oracle-vision": ["gemini/gemini-2.0-flash-exp"]}
+
+  # Retry and cooldown behavior
+  num_retries: 3
+  max_fallbacks: 2
+  allowed_fails: 3
+  cooldown_time: 60
+  request_timeout: 120
+  enable_pre_call_checks: true
+
+litellm_settings:
+  num_retries: 3
+  request_timeout: 120
+  drop_params: true
+
+  # OpenRouter compatibility
+  set_verbose: false

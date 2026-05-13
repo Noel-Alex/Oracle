@@ -21,11 +21,9 @@ Environment variables (override defaults):
     ORACLE_HEALTH_PORT     — Health check HTTP port (default: 8080)
     ORACLE_QDRANT_URL      — Qdrant server URL (default: http://localhost:16333)
     ORACLE_TEI_URL         — TEI embedding server URL (default: http://localhost:7997)
-    ORACLE_GLINER_URL      — GLiNER entity extraction server URL (default: http://localhost:8001)
 """
 
 import asyncio
-import httpx
 import json
 import logging
 import os
@@ -35,10 +33,9 @@ import sys
 import time
 import uuid
 from dataclasses import dataclass, field
-from enum import Enum
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from threading import Thread
-from typing import Any, Callable, Coroutine, Dict, List, Optional, Set
+from typing import Any, Callable, Dict, List, Optional, Set
 
 import nats
 from nats.errors import TimeoutError as NatsTimeoutError
@@ -62,17 +59,13 @@ DEFAULT_NATS_URL = os.getenv("ORACLE_NATS_URL", "nats://localhost:4222")
 DEFAULT_HEALTH_PORT = int(os.getenv("ORACLE_HEALTH_PORT", "8080"))
 DEFAULT_QDRANT_URL = os.getenv("ORACLE_QDRANT_URL", "http://localhost:16333")
 DEFAULT_TEI_URL = os.getenv("ORACLE_TEI_URL", "http://localhost:7997")
-DEFAULT_GLINER_URL = os.getenv("ORACLE_GLINER_URL", "http://localhost:8001")
 
 NATS_STREAM = "oracle_ingestion_tasks"
 NATS_SUBJECT_PREFIX = "oracle.tasks."
 NATS_RESULTS_SUBJECT = "oracle.results."
 NATS_DRAIN_TIMEOUT = 5  # seconds
 
-# Capabilities → subject mapping
-#   oracle.tasks.embedding   → EmbeddingWorker.embed_documents() + Qdrant write
-#   oracle.tasks.extraction  → entity_extraction.extract_entities()
-#   oracle.tasks.parsing     → parser_v2.parse_document()
+# Capabilities -> subject mapping
 CAPABILITY_SUBJECTS = {
     "embedding": "oracle.tasks.embedding",
     "extraction": "oracle.tasks.extraction",
@@ -94,7 +87,7 @@ class IngestionTask:
     payload: Dict[str, Any]  # capability-specific arguments
     source: str = "coordinator"
     created_at: float = 0.0
-    priority: int = 0        # 0 = normal, 1 = high
+    priority: int = 0
 
 
 @dataclass
@@ -126,7 +119,6 @@ class WorkerStats:
     last_task_at: float = 0.0
     last_task_type: str = ""
     last_task_status: str = ""
-    uptime_seconds: float = 0.0
 
     def as_dict(self) -> Dict[str, Any]:
         now = time.time()
@@ -144,28 +136,22 @@ class WorkerStats:
 
 
 # ---------------------------------------------------------------------------
-# Capability executors — thin wrappers around oracle.ingestion modules
+# Capability executors
 # ---------------------------------------------------------------------------
 
 class CapabilityExecutor:
     """
-    Registry of capability → async callable mapping.
-
+    Registry of capability -> async callable mapping.
     Each executor receives the task payload dict and returns a result dict.
-    New capabilities are added by registering a handler here.
     """
 
-    def __init__(self, qdrant_url: str, tei_url: str, gliner_url: str):
+    def __init__(self, qdrant_url: str, tei_url: str):
         self.qdrant_url = qdrant_url
         self.tei_url = tei_url
-        self.gliner_url = gliner_url
         self._handlers: Dict[str, Callable] = {}
         self._register_defaults()
 
-    # ----- handlers --------------------------------------------------------
-
     def _register_defaults(self) -> None:
-        """Register built-in capability handlers."""
         self.register("embedding", self._exec_embedding)
         self.register("extraction", self._exec_extraction)
         self.register("parsing", self._exec_parsing)
@@ -179,18 +165,17 @@ class CapabilityExecutor:
             raise ValueError(f"Unknown capability: {capability}")
         return await handler(payload)
 
+    # ----- embedding -------------------------------------------------------
+
     async def _exec_embedding(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         """
         Execute embedding task.
 
         Expected payload:
             texts: [str, ...]
-            chunk_ids: [str, ...]    optional — generated if missing
-            metadata: [dict, ...]    optional — per-chunk metadata
+            chunk_ids: [str, ...]    optional -- generated if missing
+            metadata: [dict, ...]    optional -- per-chunk metadata
             collection: str          Qdrant collection name
-
-        Returns:
-            { "embedded": N, "stored": N, "failed": N, "chunk_ids": [...] }
         """
         from oracle.ingestion.embedding import EmbeddingWorker
 
@@ -201,8 +186,8 @@ class CapabilityExecutor:
 
         if not chunk_ids:
             chunk_ids = [str(uuid.uuid4()) for _ in texts]
-        if len(metadatas) < len(texts):
-            metadatas.extend([{} for _ in range(len(texts) - len(metadatas))])
+        while len(metadatas) < len(texts):
+            metadatas.append({})
 
         worker = EmbeddingWorker(
             qdrant_url=self.qdrant_url,
@@ -210,22 +195,22 @@ class CapabilityExecutor:
             qdrant_collection=collection,
         )
 
-        stats = {"embedded": 0, "stored": 0, "failed": 0, "chunk_ids": []}
+        stats: Dict[str, Any] = {
+            "embedded": 0, "stored": 0, "failed": 0, "chunk_ids": [],
+        }
 
-        # Process in batches
         batch_size = 32
         for i in range(0, len(texts), batch_size):
-            batch_texts = texts[i:i + batch_size]
-            batch_ids = chunk_ids[i:i + batch_size]
-            batch_meta = metadatas[i:i + batch_size]
+            bt = texts[i:i + batch_size]
+            bc = chunk_ids[i:i + batch_size]
+            bm = metadatas[i:i + batch_size]
 
             try:
-                embeddings = await worker.embed_documents(batch_texts)
+                embeddings = await worker.embed_documents(bt)
                 stats["embedded"] += len(embeddings)
 
-                # Write to Qdrant
                 points = []
-                for emb, cid, meta in zip(embeddings, batch_ids, batch_meta):
+                for emb, cid, meta in zip(embeddings, bc, bm):
                     points.append({
                         "id": str(uuid.uuid5(uuid.NAMESPACE_DNS, cid)),
                         "vector": emb,
@@ -236,14 +221,15 @@ class CapabilityExecutor:
                     stats["stored"] += len(points)
                 else:
                     stats["failed"] += len(points)
+                stats["chunk_ids"].extend(bc)
 
-                stats["chunk_ids"].extend(batch_ids)
-
-            except Exception as e:
-                logger.error("embedding_batch_error", batch_start=i, error=str(e))
-                stats["failed"] += len(batch_texts)
+            except Exception as exc:
+                logger.error("embedding_batch_error at offset %d: %s", i, exc)
+                stats["failed"] += len(bt)
 
         return stats
+
+    # ----- entity extraction -----------------------------------------------
 
     async def _exec_extraction(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         """
@@ -251,32 +237,41 @@ class CapabilityExecutor:
 
         Expected payload:
             texts: [str, ...]
-            entity_types: [str, ...]   GLiNER entity labels
-            model: str                 optional GLiNER model override
-
-        Returns:
-            { "extracted": N, "entities": [...] }
+            chunk_ids: [str, ...]     optional
+            model: str                optional GLiNER model override
+            min_confidence: float     optional (default 0.5)
         """
-        from oracle.ingestion.entity_extraction import EntityExtractor
+        from oracle.ingestion.entity_extraction import EntityExtractionWorker
 
         texts: List[str] = payload.get("texts", [])
-        entity_types: List[str] = payload.get("entity_types", ["Person", "Organization", "Location"])
         model: Optional[str] = payload.get("model")
+        min_confidence: float = payload.get("min_confidence", 0.5)
 
-        extractor = EntityExtractor(model_name=model) if model else EntityExtractor()
+        extractor = EntityExtractionWorker(
+            model_name=model if model else "urchade/gliner_multi-v2.1",
+            min_confidence=min_confidence,
+        )
         entities_all = []
 
-        for text in texts:
+        for i, text in enumerate(texts):
+            cid = payload.get("chunk_ids", [])[i] if i < len(payload.get("chunk_ids", [])) else str(uuid.uuid4())
+            if not text or not text.strip():
+                continue
             try:
-                entities = await extractor.extract(text, entity_types)
-                entities_all.extend(entities)
-            except Exception as e:
-                logger.error("extraction_error", error=str(e))
+                result = await extractor.extract(text, cid)
+                if result.success:
+                    entities_all.extend([e.to_dict() for e in result.entities])
+                else:
+                    logger.warning("extraction failed for chunk %s: %s", cid, result.error)
+            except Exception as exc:
+                logger.error("extraction_error for chunk %s: %s", cid, exc)
 
         return {
             "extracted": len(entities_all),
             "entities": entities_all,
         }
+
+    # ----- document parsing ------------------------------------------------
 
     async def _exec_parsing(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         """
@@ -284,36 +279,34 @@ class CapabilityExecutor:
 
         Expected payload:
             file_path: str    absolute path to document
-            parser: str       "docling" | "liteparse" (default: docling)
-
-        Returns:
-            { "file_path": str, "status": "ok"|"error", "chunks": [...], "error": str }
         """
         from oracle.ingestion.parser_v2 import DocumentParser
 
         file_path: str = payload.get("file_path", "")
-        parser_type: str = payload.get("parser", "docling")
-
         if not file_path:
             return {"status": "error", "error": "file_path is required", "chunks": []}
 
-        parser = DocumentParser(parser_type=parser_type)
+        parser = DocumentParser()
 
         try:
-            result = await parser.parse(file_path)
+            parsed = await parser.parse(file_path)
             return {
                 "file_path": file_path,
-                "status": "ok",
-                "chunks": result.get("chunks", []),
-                "metadata": result.get("metadata", {}),
+                "status": "ok" if parsed.success else "error",
+                "content_length": len(parsed.content),
+                "pages": len(parsed.pages),
+                "tables": len(parsed.tables),
+                "images": len(parsed.images),
+                "warnings": parsed.warnings[:5],
+                "error": parsed.error if not parsed.success else None,
             }
-        except Exception as e:
-            logger.error("parsing_error", file=file_path, error=str(e))
+        except Exception as exc:
+            logger.error("parsing_error for %s: %s", file_path, exc)
             return {
                 "file_path": file_path,
                 "status": "error",
                 "chunks": [],
-                "error": str(e),
+                "error": str(exc),
             }
 
 
@@ -329,26 +322,24 @@ class HealthHandler(BaseHTTPRequestHandler):
     connected: bool = False
 
     def log_message(self, format, *args):
-        # suppress default HTTP logging
-        pass
+        pass  # suppress default HTTP logging
 
     def do_GET(self):
         if self.path == "/health":
-            self._json_response(200, {"status": "ok"})
+            self._json(200, {"status": "ok"})
         elif self.path == "/ready":
-            status = "ready" if self.connected else "connecting"
             code = 200 if self.connected else 503
-            self._json_response(code, {"status": status})
+            self._json(code, {"status": "ready" if self.connected else "connecting"})
         elif self.path == "/stats":
-            self._json_response(200, {
+            self._json(200, {
                 **self.stats.as_dict(),
                 "capabilities": sorted(self.capabilities),
                 "connected": self.connected,
             })
         else:
-            self._json_response(404, {"error": "not found"})
+            self._json(404, {"error": "not found"})
 
-    def _json_response(self, code: int, body: dict):
+    def _json(self, code: int, body: dict):
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
@@ -362,7 +353,7 @@ def start_health_server(port: int, stats: WorkerStats, capabilities: Set[str]) -
     server = HTTPServer(("0.0.0.0", port), HealthHandler)
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    logger.info("health_server_started", port=port)
+    logger.info("health_server_started port=%d", port)
     return thread
 
 
@@ -376,9 +367,9 @@ class IngestionWorker:
     ingestion tasks.
 
     Lifecycle:
-        1. connect()          — open NATS connection, ensure stream, create consumers
-        2. run()              — enter fetch/execute/ACK/publish loop
-        3. shutdown()         — drain and close
+        1. connect()          -- open NATS connection, ensure stream, create consumers
+        2. run()              -- enter fetch/execute/ACK/publish loop
+        3. shutdown()         -- drain and close
     """
 
     def __init__(
@@ -389,7 +380,6 @@ class IngestionWorker:
         health_port: int = DEFAULT_HEALTH_PORT,
         qdrant_url: str = DEFAULT_QDRANT_URL,
         tei_url: str = DEFAULT_TEI_URL,
-        gliner_url: str = DEFAULT_GLINER_URL,
     ):
         self.nats_url = nats_url
         self.capabilities = capabilities or ALL_CAPABILITIES
@@ -402,37 +392,36 @@ class IngestionWorker:
         self.nc = None       # nats.NATS connection
         self.js = None       # JetStream context
         self.executor = CapabilityExecutor(
-            qdrant_url=qdrant_url, tei_url=tei_url, gliner_url=gliner_url,
+            qdrant_url=qdrant_url, tei_url=tei_url,
         )
 
-        # Per-consumer subscription handles for graceful drain
+        # Per-subscription handles
         self._subscriptions: List = []
 
     # ----- connection ------------------------------------------------------
 
     async def connect(self) -> None:
-        """Connect to NATS and ensure the ingestion task stream exists."""
-        logger.info("worker_connecting", url=self.nats_url, worker_id=self.worker_id)
+        logger.info("worker_connecting url=%s worker_id=%s", self.nats_url, self.worker_id)
         self.nc = await nats.connect(
             self.nats_url,
             name=self.worker_id,
             reconnect_time_wait=2,
-            max_reconnect_attempts=-1,  # keep trying forever
+            max_reconnect_attempts=-1,
         )
         self.js = self.nc.jetstream()
         await self._ensure_stream()
         await self._subscribe_to_capabilities()
         HealthHandler.connected = True
-        logger.info("worker_connected", capabilities=sorted(self.capabilities))
+        logger.info("worker_connected capabilities=%s", sorted(self.capabilities))
 
     async def _ensure_stream(self) -> None:
         """Create or verify the oracle_ingestion_tasks stream."""
         try:
             await self.js.stream_info(NATS_STREAM)
-            logger.info("stream_verified", name=NATS_STREAM)
+            logger.info("stream_verified name=%s", NATS_STREAM)
         except Exception:
             from nats.js.api import (
-                StreamConfig, RetentionPolicy, StorageType, DiscardPolicy
+                StreamConfig, RetentionPolicy, StorageType, DiscardPolicy,
             )
             subjects = [f"{NATS_SUBJECT_PREFIX}*" for _ in self.capabilities]
             await self.js.add_stream(
@@ -444,67 +433,45 @@ class IngestionWorker:
                     max_age=60 * 60 * 24,  # 1 day
                     discard=DiscardPolicy.OLD,
                     max_msgs=50_000,
-                    max_msg_size=50 * 1024 * 1024,  # 50 MB
+                    max_msg_size=50 * 1024 * 1024,
                 ),
             )
-            logger.info("stream_created", name=NATS_STREAM)
+            logger.info("stream_created name=%s", NATS_STREAM)
 
     async def _subscribe_to_capabilities(self) -> None:
-        """
-        Create a durable pull subscription per capability.
-
-        Each consumer is named {worker_id}-{capability} so that restarting
-        the worker picks up where it left off.
-        """
+        """Create a durable pull subscription per capability."""
         for cap in self.capabilities:
             subject = CAPABILITY_SUBJECTS.get(cap)
             if not subject:
-                logger.warning("unknown_capability", capability=cap)
+                logger.warning("unknown_capability %s", cap)
                 continue
 
             consumer_name = f"{self.worker_id}-{cap}"
 
             try:
-                # Try to bind existing consumer first
                 sub = await self.js.pull_subscribe(
                     subject=subject,
                     durable=consumer_name,
                 )
             except Exception:
-                # Consumer probably doesn't exist yet — create it
                 sub = await self.js.pull_subscribe_bind(
                     durable=consumer_name,
                     stream=NATS_STREAM,
                 )
 
             self._subscriptions.append((cap, subject, sub))
-            logger.info("subscription_created", capability=cap, subject=subject, consumer=consumer_name)
+            logger.info("subscription_created capability=%s subject=%s consumer=%s",
+                        cap, subject, consumer_name)
 
     # ----- main loop -------------------------------------------------------
 
     async def run(self, fetch_batch: int = 5, wait_seconds: int = 30) -> None:
-        """
-        Main processing loop.
-
-        For each capability subscription:
-        1. Fetch up to fetch_batch messages (with wait_seconds timeout)
-        2. Execute each task via the capability executor
-        3. ACK on success / NAK on failure
-        4. Publish result to oracle.results.{task_id}
-
-        Exits cleanly on SIGTERM / SIGINT.
-        """
-        # Register signal handlers
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
             loop.add_signal_handler(sig, self._schedule_shutdown)
 
-        logger.info(
-            "worker_loop_started",
-            worker_id=self.worker_id,
-            capabilities=sorted(self.capabilities),
-            fetch_batch=fetch_batch,
-        )
+        logger.info("worker_loop_started worker_id=%s capabilities=%s",
+                     self.worker_id, sorted(self.capabilities))
 
         while not self._shutdown_event.is_set():
             processed = 0
@@ -514,15 +481,11 @@ class IngestionWorker:
                     break
 
                 try:
-                    msgs = await sub.fetch(
-                        batch=fetch_batch,
-                        timeout=wait_seconds,
-                    )
+                    msgs = await sub.fetch(batch=fetch_batch, timeout=wait_seconds)
                 except NatsTimeoutError:
-                    # No messages available right now — loop back
                     continue
-                except Exception as e:
-                    logger.error("fetch_error", capability=cap, error=str(e))
+                except Exception as exc:
+                    logger.error("fetch_error capability=%s: %s", cap, exc)
                     await asyncio.sleep(2)
                     continue
 
@@ -535,15 +498,12 @@ class IngestionWorker:
                         task = self._parse_task(msg.data.decode())
                         start = time.time()
 
-                        # Execute the capability
                         result_data = await self.executor.execute(
                             capability=task.capability,
                             payload=task.payload,
                         )
-
                         elapsed = time.time() - start
 
-                        # Build result envelope
                         result = IngestionResult(
                             task_id=task.task_id,
                             capability=task.capability,
@@ -555,32 +515,19 @@ class IngestionWorker:
                             duration_seconds=elapsed,
                         )
 
-                        # ACK the message
                         await msg.ack()
-
-                        # Publish result
                         await self._publish_result(result)
 
                         self.stats.tasks_succeeded += 1
                         self.stats.last_task_status = "ok"
-                        logger.info(
-                            "task_completed",
-                            task_id=task.task_id,
-                            capability=cap,
-                            duration=round(elapsed, 3),
-                        )
+                        logger.info("task_completed task_id=%s cap=%s dur=%.3f",
+                                     task.task_id, cap, elapsed)
 
-                    except Exception as e:
-                        logger.error(
-                            "task_failed",
-                            capability=cap,
-                            error=str(e),
-                            exc_info=True,
-                        )
+                    except Exception as exc:
+                        logger.error("task_failed cap=%s: %s", cap, exc, exc_info=True)
                         self.stats.tasks_failed += 1
                         self.stats.last_task_status = "error"
 
-                        # Publish error result
                         try:
                             task = self._parse_task(msg.data.decode())
                         except Exception:
@@ -595,7 +542,7 @@ class IngestionWorker:
                             capability=cap,
                             success=False,
                             data={},
-                            error=str(e),
+                            error=str(exc),
                             worker_id=self.worker_id,
                             started_at=time.time(),
                             finished_at=time.time(),
@@ -603,7 +550,6 @@ class IngestionWorker:
                         )
                         await self._publish_result(result)
 
-                        # NAK with delay so it can be retried by another worker
                         try:
                             await msg.nak(delay=10)
                         except Exception:
@@ -611,7 +557,6 @@ class IngestionWorker:
 
                     processed += 1
 
-            # If nothing was processed, sleep briefly before re-fetching
             if processed == 0 and not self._shutdown_event.is_set():
                 await asyncio.sleep(1)
 
@@ -620,7 +565,6 @@ class IngestionWorker:
     # ----- helpers ---------------------------------------------------------
 
     def _parse_task(self, raw: str) -> IngestionTask:
-        """Deserialize a task JSON blob."""
         data = json.loads(raw)
         return IngestionTask(
             task_id=data.get("task_id", str(uuid.uuid4())),
@@ -632,7 +576,6 @@ class IngestionWorker:
         )
 
     async def _publish_result(self, result: IngestionResult) -> None:
-        """Publish a result to oracle.results.<task_id>."""
         payload = json.dumps({
             "task_id": result.task_id,
             "capability": result.capability,
@@ -647,25 +590,21 @@ class IngestionWorker:
 
         subject = f"{NATS_RESULTS_SUBJECT}{result.task_id}"
         await self.js.publish(subject=subject, payload=payload, timeout=10)
-        logger.debug("result_published", task_id=result.task_id, subject=subject)
+        logger.debug("result_published task_id=%s subject=%s", result.task_id, subject)
 
     def _schedule_shutdown(self) -> None:
-        """Signal handler for SIGTERM/SIGINT."""
         logger.info("shutdown_signalled")
         self._shutdown_event.set()
 
     async def shutdown(self) -> None:
-        """Gracefully drain and exit."""
-        logger.info("worker_shutting_down", worker_id=self.worker_id)
+        logger.info("worker_shutting_down worker_id=%s", self.worker_id)
 
-        # Drain NATS subscriptions
         for _, _, sub in self._subscriptions:
             try:
                 await sub.drain()
             except Exception:
                 pass
 
-        # Close NATS connection
         if self.nc:
             await self.nc.drain()
             try:
@@ -674,11 +613,8 @@ class IngestionWorker:
                 pass
 
         HealthHandler.connected = False
-        logger.info(
-            "worker_shutdown_complete",
-            worker_id=self.worker_id,
-            stats=self.stats.as_dict(),
-        )
+        logger.info("worker_shutdown_complete worker_id=%s stats=%s",
+                     self.worker_id, self.stats.as_dict())
 
 
 # ---------------------------------------------------------------------------
@@ -686,13 +622,13 @@ class IngestionWorker:
 # ---------------------------------------------------------------------------
 
 def _parse_capabilities(raw: Optional[str]) -> Set[str]:
-    """Parse comma-separated capability string, validating against known set."""
     if not raw:
         return ALL_CAPABILITIES
     caps = {c.strip().lower() for c in raw.split(",") if c.strip()}
     invalid = caps - ALL_CAPABILITIES
     if invalid:
-        logger.warning("unknown_capabilities", invalid=sorted(invalid), falling_back_to=ALL_CAPABILITIES)
+        logger.warning("unknown_capabilities invalid=%s falling_back_to=%s",
+                        sorted(invalid), ALL_CAPABILITIES)
         caps &= ALL_CAPABILITIES
     return caps or ALL_CAPABILITIES
 
@@ -700,23 +636,17 @@ def _parse_capabilities(raw: Optional[str]) -> Set[str]:
 async def main_async() -> None:
     import argparse
 
-    parser = argparse.ArgumentParser(description="ORACLE Ingestion Worker")
-    parser.add_argument("--nats-url", default=DEFAULT_NATS_URL, help="NATS server URL")
-    parser.add_argument("--capabilities", default=os.getenv("ORACLE_CAPABILITIES"),
-                        help="Comma-separated list (embedding,extraction,parsing)")
-    parser.add_argument("--worker-id", default=None, help="Unique worker identifier")
-    parser.add_argument("--health-port", type=int, default=DEFAULT_HEALTH_PORT,
-                        help="Health check HTTP port")
-    parser.add_argument("--qdrant-url", default=DEFAULT_QDRANT_URL)
-    parser.add_argument("--tei-url", default=DEFAULT_TEI_URL)
-    parser.add_argument("--gliner-url", default=DEFAULT_GLINER_URL)
-    parser.add_argument("--fetch-batch", type=int, default=5,
-                        help="Max messages per fetch cycle")
-    parser.add_argument("--wait-seconds", type=int, default=30,
-                        help="Pull subscribe timeout (seconds)")
+    ap = argparse.ArgumentParser(description="ORACLE Ingestion Worker")
+    ap.add_argument("--nats-url", default=DEFAULT_NATS_URL)
+    ap.add_argument("--capabilities", default=os.getenv("ORACLE_CAPABILITIES"))
+    ap.add_argument("--worker-id", default=None)
+    ap.add_argument("--health-port", type=int, default=DEFAULT_HEALTH_PORT)
+    ap.add_argument("--qdrant-url", default=DEFAULT_QDRANT_URL)
+    ap.add_argument("--tei-url", default=DEFAULT_TEI_URL)
+    ap.add_argument("--fetch-batch", type=int, default=5)
+    ap.add_argument("--wait-seconds", type=int, default=30)
 
-    args = parser.parse_args()
-
+    args = ap.parse_args()
     capabilities = _parse_capabilities(args.capabilities)
 
     worker = IngestionWorker(
@@ -726,13 +656,10 @@ async def main_async() -> None:
         health_port=args.health_port,
         qdrant_url=args.qdrant_url,
         tei_url=args.tei_url,
-        gliner_url=args.gliner_url,
     )
 
-    # Start health server
     start_health_server(args.health_port, worker.stats, capabilities)
 
-    # Connect and enter main loop
     await worker.connect()
     await worker.run(
         fetch_batch=args.fetch_batch,
