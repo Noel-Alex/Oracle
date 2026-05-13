@@ -845,6 +845,7 @@ class AsyncEmbeddingPool:
                 
                 # Prepare points for batch upsert
                 points_to_store = []
+                chunks_without_metadata = 0
                 for embedding, chunk_id, metadata in zip(embeddings, chunk_ids, metadatas):
                     if metadata is not None:
                         point_uuid = uuid.uuid5(uuid.NAMESPACE_DNS, chunk_id)
@@ -866,10 +867,41 @@ class AsyncEmbeddingPool:
                                 "chunk_id": chunk_id,
                             },
                         })
+                    else:
+                        chunks_without_metadata += 1
+                
+                # Log metadata statistics
+                if chunks_without_metadata > 0:
+                    logger.warning(
+                        "chunks_without_metadata",
+                        batch_index=self._current_batch,
+                        total_chunks=len(batch),
+                        chunks_without_metadata=chunks_without_metadata,
+                        chunks_with_metadata=len(batch) - chunks_without_metadata,
+                    )
                 
                 # Batch upsert to Qdrant
                 if points_to_store:
+                    logger.debug(
+                        "qdrant_batch_write_start",
+                        batch_index=self._current_batch,
+                        total_chunks=len(batch),
+                        points_to_store=len(points_to_store),
+                    )
                     qdrant_success = await self.worker._write_batch_to_qdrant(points_to_store)
+                    logger.debug(
+                        "qdrant_batch_write_success",
+                        batch_index=self._current_batch,
+                        points_stored=len(points_to_store),
+                        attempt=1,
+                    )
+                else:
+                    logger.warning(
+                        "no_points_to_store",
+                        batch_index=self._current_batch,
+                        total_chunks=len(batch),
+                        chunks_without_metadata=chunks_without_metadata,
+                    )
                 
                 qdrant_time = time.time() - qdrant_start
                 
