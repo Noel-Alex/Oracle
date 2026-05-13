@@ -287,6 +287,7 @@ class SemanticChunker:
         self,
         text: str,
         document_id: str,
+        chunk_offset: int = 0,
     ) -> List[TextChunk]:
         """
         Chunk text using fixed-size strategy.
@@ -294,6 +295,7 @@ class SemanticChunker:
         Args:
             text: Text to chunk
             document_id: Document identifier
+            chunk_offset: Starting index for chunk_id numbering (prevents duplicates)
             
         Returns:
             List of text chunks
@@ -343,6 +345,7 @@ class SemanticChunker:
         self,
         text: str,
         document_id: str,
+        start_index: int = 0,
     ) -> List[TextChunk]:
         """
         Chunk text using sentence-based strategy.
@@ -350,6 +353,8 @@ class SemanticChunker:
         Args:
             text: Text to chunk
             document_id: Document identifier
+            start_index: Starting index for chunk_id numbering (prevents duplicate IDs
+                         when called as a sub-method from header/semantic chunking)
             
         Returns:
             List of text chunks
@@ -367,11 +372,11 @@ class SemanticChunker:
                 chunk_text = ' '.join(current_chunk)
                 
                 if len(chunk_text.strip()) >= self.min_chunk_size * 4:
-                    chunk_id = f"{document_id}_chunk_{len(chunks)}"
+                    chunk_id = f"{document_id}_chunk_{start_index + len(chunks)}"
                     metadata = ChunkMetadata(
                         chunk_id=chunk_id,
                         source_document=document_id,
-                        chunk_index=len(chunks),
+                        chunk_index=start_index + len(chunks),
                         total_chunks=0,
                         start_position=text.find(chunk_text),
                         end_position=text.find(chunk_text) + len(chunk_text),
@@ -394,11 +399,11 @@ class SemanticChunker:
             if current_tokens >= self.chunk_size:
                 chunk_text = ' '.join(current_chunk)
                 
-                chunk_id = f"{document_id}_chunk_{len(chunks)}"
+                chunk_id = f"{document_id}_chunk_{start_index + len(chunks)}"
                 metadata = ChunkMetadata(
                     chunk_id=chunk_id,
                     source_document=document_id,
-                    chunk_index=len(chunks),
+                    chunk_index=start_index + len(chunks),
                     total_chunks=0,
                     start_position=text.find(chunk_text),
                     end_position=text.find(chunk_text) + len(chunk_text),
@@ -438,11 +443,11 @@ class SemanticChunker:
             chunk_text = ' '.join(current_chunk)
             
             if len(chunk_text.strip()) >= self.min_chunk_size * 4:
-                chunk_id = f"{document_id}_chunk_{len(chunks)}"
+                chunk_id = f"{document_id}_chunk_{start_index + len(chunks)}"
                 metadata = ChunkMetadata(
                     chunk_id=chunk_id,
                     source_document=document_id,
-                    chunk_index=len(chunks),
+                    chunk_index=start_index + len(chunks),
                     total_chunks=0,
                     start_position=text.find(chunk_text),
                     end_position=text.find(chunk_text) + len(chunk_text),
@@ -618,8 +623,8 @@ class SemanticChunker:
             # If section is too large, chunk it further
             section_tokens = self._estimate_tokens(section_text)
             if section_tokens > self.max_chunk_size:
-                # Use sentence-based chunking for large sections
-                section_chunks = self._chunk_sentence_based(section_text, document_id)
+                # Use sentence-based chunking for large sections, passing current chunk count
+                section_chunks = self._chunk_sentence_based(section_text, document_id, start_index=len(chunks))
                 
                 # Update header for all chunks in this section
                 for chunk in section_chunks:
