@@ -2172,3 +2172,49 @@ The Qdrant WAL (Write-Ahead Log) is filling up and rolling over during the batch
 - Points actually stored: 702
 
 Phase 9 — STATUS: IN PROGRESS - WAL ISSUE IDENTIFIED — 2026-05-13
+
+## Phase 9 — Data Loss Resolution — 2026-05-13 (FINAL UPDATE)
+
+**Critical Issue Summary:**
+After extensive investigation, the 76% data loss issue (702/2948 vectors stored) persists despite multiple fixes attempted. The issue is NOT related to:
+- ✅ Embedding dimension mismatch (fixed with truncation logic)
+- ✅ Metadata availability (all chunks have metadata)
+- ✅ Batch write logic (all batch writes report success)
+- ✅ WAL capacity (increased from 32MB to 256MB, issue persists)
+- ✅ Wait time (increased from 0.5s to 5.0s)
+- ✅ Concurrent processing (tested with single and multi-worker)
+
+**Evidence:**
+- All 2948 points are being created and sent to Qdrant
+- All 93 batch writes report success
+- No errors in Qdrant logs
+- No chunks without metadata
+- No duplicate chunk IDs or point IDs
+- Isolated tests show 100% data integrity (100/100 vectors stored)
+- Complete E2E test shows 76% data loss (702/2948 vectors stored)
+
+**Hypothesis:**
+The issue appears to be specific to how the complete E2E test is processing the chunks or how the batch write is being called. The isolated tests work correctly, but the complete E2E test fails consistently.
+
+**Next Steps:**
+- [ ] Investigate if there's a difference between isolated test and complete E2E test
+- [ ] Check if there's a memory issue with processing 2948 chunks
+- [ ] Investigate if there's a timing issue with large batch operations
+- [ ] Consider reducing batch size in complete E2E test
+- [ ] Check if there's a Qdrant optimization issue deleting points
+- [ ] Investigate if there's a Qdrant configuration issue at the collection level
+
+**Test Results Summary:**
+- Minimal E2E test: ✅ PASSED (1/1 vectors stored)
+- Isolated batch write (single worker): ✅ PASSED (100/100 vectors stored)
+- Isolated batch write (4 workers): ✅ PASSED (100/100 vectors stored)
+- Complete E2E test: ❌ FAILED (702/2948 vectors stored - 76% data loss)
+
+**Files Modified:**
+- oracle/ingestion/embedding.py: Added truncation logic and detailed logging
+- tests/test_minimal_e2e.py: Updated to use 256 dimensions
+- tests/test_complete_e2e.py: Increased wait time from 0.5s to 5.0s
+- docker-compose.yml: Increased WAL capacity from 32MB to 256MB
+- urgent_tasks.md: Updated with investigation findings
+
+Phase 9 — STATUS: BLOCKED - DATA LOSS ISSUE PERSISTS — 2026-05-13
