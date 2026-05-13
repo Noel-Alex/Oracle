@@ -1,11 +1,10 @@
 # ORACLE Development Configuration
-# This file contains development-specific overrides.
+# Overrides for local/dev -- uses relative paths, local services, verbose logging.
 
-# Environment
 environment: dev
 machine_type: laptop
 
-# Directories (use relative paths for development)
+# Directories (relative for development)
 directories:
   root: ./data
   data: ./data
@@ -17,25 +16,54 @@ directories:
   test_corpus: ./test_corpus
   test_corpus_ground_truth: ./test_corpus_ground_truth
 
-# Logging (more verbose for development)
+# Local services (docker-compose ports)
+nats:
+  url: nats://localhost:4222
+
+litellm:
+  host: localhost
+  port: 4000
+  master_key: ""
+
+neo4j:
+  uri: bolt://localhost:7687
+
+qdrant:
+  host: localhost
+  port: 16333
+
+embedding:
+  host: localhost
+  port: 7997
+
+entity_extraction:
+  host: localhost
+  port: 8001
+
+# Worker (local dev -- all capabilities)
+worker:
+  role: controller
+  capabilities: [parsing, embedding, extraction]
+  max_concurrent_tasks: 2
+  health_port: 8080
+
+# Ingestion (smaller for dev GPU)
+ingestion:
+  workers: 2
+  batch_size: 16
+  max_queue_size: 200
+
+# Logging (verbose)
 logging:
   level: DEBUG
   format: console
-  file: true
-  console: true
 
-# Testing (enabled for development)
+# Testing
 testing:
   enabled: true
-  coverage_target: 0.8
   parallel_workers: 4
-  timeout: 300
 
-# GPU (use GPU if available)
+# GPU (use if available)
 gpu:
   device: cuda
-  mutex_timeout: 300
   max_vram_usage_gb: 12.0
-  enable_flash_attention: true
-  enable_quantization: true
-  quantization_bits: 4

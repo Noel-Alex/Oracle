@@ -26,18 +26,18 @@ services:
     image: postgres:17-alpine
     container_name: oracle-postgres
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-oracle}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-oracle_secret}
-      POSTGRES_DB: ${POSTGRES_DB:-oracle}
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-oracle_secret}"
+      POSTGRES_DB: oracle
       PGDATA: /var/lib/postgresql/data/pgdata
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./scripts/init-postgres.sql:/docker-entrypoint-initdb.d/01-oracle-schema.sql:ro
     ports:
-      - "127.0.0.1:15432:5432"
+      - "15432:5432"
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-oracle} -d ${POSTGRES_DB:-oracle}"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d oracle"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -50,10 +50,6 @@ services:
 
   # -----------------------------------------------------------------------
   # NATS JetStream — Communication backbone
-  # Task distribution, result collection, agent communication
-  #
-  # Streams (oracle.tasks, oracle.results, oracle.agents) are created by
-  # the init-nats-streams.py script after the server starts (idempotent).
   # -----------------------------------------------------------------------
   nats:
     image: nats:2.11-alpine
@@ -65,9 +61,8 @@ services:
     volumes:
       - nats_data:/data
     ports:
-      - "127.0.0.1:4222:4222"   # Client connections (localhost only)
-      - "127.0.0.1:8222:8222"   # HTTP monitoring (localhost only)
-      - "6222:6222"   # Route (reserved for future clustering)
+      - "4222:4222"   # Client connections
+      - "8222:8222"   # HTTP monitoring
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "wget --spider -q http://localhost:8222/healthz || exit 1"]
@@ -86,7 +81,7 @@ services:
   nats-init:
     image: python:3.12-slim
     container_name: oracle-nats-init
-    command: ["/app/init-nats-streams.py", "--url", "nats://oracle-nats:4222"]
+    command: ["python", "/app/init-nats-streams.py", "--url", "nats://oracle-nats:4222"]
     working_dir: /app
     volumes:
       - ./scripts/init-nats-streams.py:/app/init-nats-streams.py:ro
@@ -101,7 +96,6 @@ services:
 
   # -----------------------------------------------------------------------
   # LiteLLM Gateway — Multi-model proxy
-  # Load balancing, failover, rate limiting across providers
   # -----------------------------------------------------------------------
   litellm:
     image: ghcr.io/berriai/litellm:main-stable
@@ -113,13 +107,12 @@ services:
     volumes:
       - ./config/litellm-config.yaml:/app/config/litellm-config.yaml:ro
     environment:
-      GROQ_API_KEY: ${GROQ_API_KEY:-}
-      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
-      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
-      DATABASE_URL: ${LITELLM_DATABASE_URL:-postgresql+asyncpg://oracle:${POSTGRES_PASSWORD:-oracle_secret}@oracle-postgres:5432/oracle}
-      LITELLM_LOG: ${LITELLM_LOG:-ERROR}
+      GROQ_API_KEY: "${GROQ_API_KEY:-}"
+      GOOGLE_API_KEY: "${GOOGLE_API_KEY:-}"
+      OPENROUTER_API_KEY: "${OPENROUTER_API_KEY:-}"
+      LITELLM_LOG: ERROR
     ports:
-      - "127.0.0.1:4000:4000"
+      - "4000:4000"
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://localhost:4000/health || exit 1"]
@@ -131,35 +124,26 @@ services:
       resources:
         limits:
           memory: 1g
-    depends_on:
-      postgres:
-        condition: service_healthy
 
   # -----------------------------------------------------------------------
-  # Neo4j — Knowledge graph with Graph Data Science
-  # Enterprise edition with GDS + APOC plugins
+  # Neo4j — Knowledge graph
+  # Community edition; GDS plugin requires Enterprise (added later when license available)
   # -----------------------------------------------------------------------
   neo4j:
-    image: neo4j:5-enterprise
+    image: neo4j:5.23.0-community
     container_name: oracle-neo4j
     environment:
-      NEO4J_AUTH: ${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD:-neo4j_secret}
-      NEO4J_ACCEPT_LICENSE_AGREEMENT: "yes"
+      NEO4J_AUTH: "neo4j/${NEO4J_PASSWORD:-neo4j_secret}"
       NEO4J_apoc_export_file_enabled: "true"
       NEO4J_apoc_import_file_enabled: "true"
       NEO4J_apoc_import_file_use__neo4j__config: "true"
-      NEO4J_PLUGINS: '["graph-data-science", "apoc"]'
-      NEO4J_dbms_security_procedures_unrestricted: "gds.*,apoc.*"
       NEO4J_db_transaction_timeout: "5m"
-      NEO4J_server_memory_heap_initial__size: "4G"
-      NEO4J_server_memory_heap_max__size: "4G"
-      NEO4J_server_memory_pagecache_size: "2G"
     volumes:
       - neo4j_data:/data
       - neo4j_logs:/logs
     ports:
-      - "127.0.0.1:17474:7474"   # HTTP Browser (localhost)
-      - "127.0.0.1:17687:7687"   # Bolt protocol (localhost)
+      - "17474:7474"   # HTTP Browser
+      - "17687:7687"   # Bolt protocol
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "wget --spider -q http://localhost:7474 || exit 1"]
@@ -167,26 +151,13 @@ services:
       timeout: 10s
       retries: 5
       start_period: 90s
-    deploy:
-      resources:
-        limits:
-          memory: 6g
 
   # -----------------------------------------------------------------------
   # Qdrant — Vector database
-  # Semantic search, embedding storage
   # -----------------------------------------------------------------------
   qdrant:
     image: qdrant/qdrant:v1.13.2
     container_name: oracle-qdrant
-    environment:
-      QDRANT__SERVICE__HTTP_PORT: "6333"
-      QDRANT__SERVICE__GRPC_PORT: "6334"
-      QDRANT__STORAGE__WAL__CAPACITY_MB: "1024"
-      QDRANT__STORAGE__WAL__SEGMENTS_AHEAD: "4"
-      QDRANT__STORAGE__PERFORMANCE__MAX_OPTIMIZATION_THREADS: "2"
-      QDRANT__SERVICE__MAX_REQUEST_SIZE_MB: "32"
-      QDRANT__SERVICE__MAX_WORKERS: "0"
     volumes:
       - qdrant_storage:/qdrant/storage
     ports:
@@ -194,7 +165,7 @@ services:
       - "16334:6334"   # gRPC
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:6333/healthz || exit 1"]
+      test: ["CMD-SHELL", "wget --spider -q http://localhost:6333/healthz || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -205,48 +176,40 @@ services:
           memory: 4g
 
   # -----------------------------------------------------------------------
-  # Ingestion Worker — NATS subscriber executing ingestion tasks
-  #
-  # Usage:
-  #   docker compose up -d worker
-  #   docker compose run -e ORACLE_CAPABILITIES=embedding worker
-  #
-  # Capacity: scales horizontally via --scale
-  #   docker compose up -d --scale worker=3
+  # Ingestion Worker — NATS JetStream subscriber (capability-based routing)
+  # Connects to the shared NATS bus and processes embedding/extraction/parsing
+  # tasks.  Multiple replicas can be scaled with: docker compose up --scale worker=3
   # -----------------------------------------------------------------------
   worker:
     build:
       context: .
-      dockerfile: docker/worker/Dockerfile
-      target: base
-    image: oracle-worker:latest
+      dockerfile: Dockerfile.worker
     container_name: oracle-worker
     environment:
-      ORACLE_NATS_URL: nats://oracle-nats:4222
-      ORACLE_QDRANT_URL: http://oracle-qdrant:6333
-      ORACLE_TEI_URL: http://host.docker.internal:7997
-      ORACLE_CAPABILITIES: ${ORACLE_CAPABILITIES:-}
+      ORACLE_NATS_URL: "nats://oracle-nats:4222"
+      ORACLE_CAPABILITIES: "${ORACLE_CAPABILITIES:-extraction,embedding,parsing}"
+      ORACLE_QDRANT_URL: "http://oracle-qdrant:6333"
+      ORACLE_TEI_URL: "${ORACLE_TEI_URL:-http://host.docker.internal:7997}"
+      ORACLE_WORKER_ID: "worker-${HOSTNAME:-${HOSTNAME:-1}}"
       ORACLE_HEALTH_PORT: "8080"
-      PYTHONUNBUFFERED: "1"
     ports:
-      - "8080:8080"   # health check endpoint
+      - "18080:8080"   # Health check (one worker only; scale with different port mapping)
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:8080/health || exit 1"]
+      test: ["CMD", "curl", "-sf", "http://localhost:8080/health"]
       interval: 15s
       timeout: 5s
       retries: 3
-      start_period: 10s
-    deploy:
-      resources:
-        limits:
-          memory: 4g
+      start_period: 30s
     depends_on:
       nats:
         condition: service_healthy
-    # Share host network for accessing local TEI/GLiNER GPU services
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+      qdrant:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 2g
 
 networks:
   default:

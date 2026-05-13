@@ -35,10 +35,11 @@ dependencies = [
     "pyyaml>=6.0.0",
     "python-dotenv>=1.0.0",
     
-    # Async
+    # Async / messaging
     "asyncio>=3.4.3",
     "aiohttp>=3.9.0",
     "aiofiles>=23.0.0",
+    "nats-py>=2.7.0",
     
     # Neo4j
     "neo4j>=5.14.0",

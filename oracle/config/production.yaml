@@ -1,7 +1,6 @@
 # ORACLE Production Environment Configuration
-# This file contains configuration for production environments.
+# Production uses remote services, high resources, minimal logging.
 
-# Environment
 environment: production
 machine_type: server
 
@@ -17,64 +16,58 @@ directories:
   test_corpus: /oracle/test_corpus
   test_corpus_ground_truth: /oracle/test_corpus_ground_truth
 
-# Neo4j (production server)
+# Remote production services
+postgres:
+  host: production-postgres.internal
+  port: 5432
+  password: ${POSTGRES_PASSWORD}
+
+nats:
+  url: nats://production-nats.internal:4222
+  token: ""
+
+litellm:
+  host: production-litellm.internal
+  port: 4000
+  master_key: ${LITELLM_MASTER_KEY}
+
 neo4j:
   uri: bolt://production-neo4j.internal:7687
-  username: neo4j
   password: ${NEO4J_PASSWORD}
-  database: neo4j
   max_pool_size: 200
-  connection_timeout: 30
-  max_transaction_retry_time: 30
 
-# Qdrant (production server)
 qdrant:
   host: production-qdrant.internal
   port: 6333
   grpc_port: 6334
   collection_name: oracle_corpus
-  timeout: 60
   prefer_grpc: true
 
-# Embedding (production GPU server)
 embedding:
   host: production-embedding.internal
   port: 7997
   model: jinaai/jina-embeddings-v5-text-small
   dimension: 1024
   batch_size: 128
-  timeout: 120
 
-# Entity Extraction (production GPU server)
 entity_extraction:
   model: fastino/gliner2-base-v1
   device: cuda
   batch_size: 128
-  confidence_threshold: 0.5
-  include_spans: true
-  max_entities_per_chunk: 50
 
-# Ingestion (production settings)
+# Worker (production -- high concurrency)
+worker:
+  role: worker
+  capabilities: [parsing, embedding, extraction]
+  max_concurrent_tasks: 16
+  health_port: 8080
+
 ingestion:
   workers: 16
   batch_size: 128
-  chunk_size: 512
-  chunk_overlap: 64
   max_queue_size: 2000
-  parse_timeout: 300
-  embed_timeout: 120
-  extract_timeout: 60
 
-# GPU (production settings)
-gpu:
-  device: cuda
-  mutex_timeout: 300
-  max_vram_usage_gb: 12.0
-  enable_flash_attention: true
-  enable_quantization: true
-  quantization_bits: 4
-
-# Logging (production settings)
+# Logging (warning-only)
 logging:
   level: WARNING
   format: json
@@ -83,7 +76,7 @@ logging:
   max_file_size_mb: 1000.0
   backup_count: 30
 
-# Testing (disabled for production)
+# Testing (disabled)
 testing:
   enabled: false
   coverage_target: 0.0

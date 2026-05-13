@@ -1,6 +1,5 @@
 # ORACLE Default Configuration
-# This file contains the default configuration for ORACLE.
-# These values can be overridden by environment, machine, or user configs.
+# These values can be overridden by environment, machine, user configs, or env vars.
 
 # Environment
 environment: dev
@@ -18,7 +17,47 @@ directories:
   test_corpus: /oracle/test_corpus
   test_corpus_ground_truth: /oracle/test_corpus_ground_truth
 
-# Neo4j Configuration
+# PostgreSQL
+postgres:
+  host: localhost
+  port: 15432
+  user: oracle
+  password: changeme_strong_password
+  database: oracle
+  pool_size: 10
+  pool_max_overflow: 20
+  pool_timeout: 30
+  pool_recycle: 3600
+  connection_timeout: 30
+
+# NATS JetStream
+nats:
+  url: nats://localhost:4222
+  connect_timeout: 5.0
+  reconnect_time_wait: 2.0
+  max_reconnect_attempts: 10
+  token: ""
+  credentials: ""
+  max_deliver: 3
+  ack_wait: 30.0
+  task_stream: oracle_tasks
+  result_stream: oracle_results
+  agent_stream: oracle_agents
+  embedding_stream_name: oracle_embeddings
+  embedding_subject_prefix: oracle.embedding.
+
+# LiteLLM Gateway
+litellm:
+  host: localhost
+  port: 4000
+  master_key: ""
+  log_level: ERROR
+  config_path: /app/config.yaml
+  timeout: 60
+  default_model: ""
+  fallback_models: []
+
+# Neo4j
 neo4j:
   uri: bolt://localhost:7687
   username: neo4j
@@ -28,36 +67,40 @@ neo4j:
   connection_timeout: 30
   max_transaction_retry_time: 30
 
-# Qdrant Configuration
+# Qdrant
 qdrant:
   host: localhost
   port: 6333
   grpc_port: 6334
+  url: ""
   collection_name: oracle_corpus
   timeout: 60
   prefer_grpc: false
+  api_key: ""
 
-# Embedding Configuration
+# Embedding (TEI)
 embedding:
   host: localhost
   port: 7997
-  model: jinaai/jina-embeddings-v5-text-small-retrieval
+  url: ""
+  model: jinaai/jina-embeddings-v5-text-small
   dimension: 256
   batch_size: 128
   timeout: 120
 
-# Entity Extraction Configuration
+# Entity Extraction (GLiNER2)
 entity_extraction:
   host: localhost
   port: 8001
-  model: urchade/gliner_multi-v2.1
+  url: ""
+  model: fastino/gliner2-base-v1
   device: cuda
-  batch_size: 128
+  batch_size: 8
   confidence_threshold: 0.5
   include_spans: true
   max_entities_per_chunk: 50
 
-# Groq API Configuration
+# LLM Providers
 groq:
   api_key: ""
   model: llama-3.3-70b-versatile
@@ -65,7 +108,6 @@ groq:
   temperature: 0.3
   timeout: 60
 
-# Gemini API Configuration
 gemini:
   api_key: ""
   model: gemini-2.5-flash
@@ -73,7 +115,6 @@ gemini:
   temperature: 0.3
   timeout: 60
 
-# OpenRouter API Configuration
 openrouter:
   api_key: ""
   model: anthropic/claude-sonnet-4-5:free
@@ -81,7 +122,7 @@ openrouter:
   temperature: 0.3
   timeout: 60
 
-# Model Routing Configuration
+# Model Routing
 model_routing:
   primary_provider: groq
   fallback_provider: gemini
@@ -90,7 +131,19 @@ model_routing:
   retry_delay: 1.0
   exponential_backoff: true
 
-# Ingestion Configuration
+# Worker (controller/local node defaults)
+worker:
+  role: controller
+  worker_id: ""
+  capabilities: [parsing, embedding, extraction]
+  max_concurrent_tasks: 4
+  health_port: 8080
+  heartbeat_interval: 30
+  graceful_shutdown_timeout: 30
+  queues: [oracle.tasks.*]
+  result_subject_prefix: oracle.results.
+
+# Ingestion
 ingestion:
   workers: 4
   batch_size: 32
@@ -101,7 +154,7 @@ ingestion:
   embed_timeout: 120
   extract_timeout: 60
 
-# GPU Configuration
+# GPU
 gpu:
   device: cuda
   mutex_timeout: 300
@@ -110,7 +163,7 @@ gpu:
   enable_quantization: true
   quantization_bits: 4
 
-# Visualization Configuration
+# Visualization
 visualization:
   server_port: 8765
   max_nodes: 3000
@@ -119,14 +172,14 @@ visualization:
   bloom_radius: 0.6
   bloom_threshold: 0.1
 
-# Reporting Configuration
+# Reporting
 reporting:
   min_confidence: 0.6
   citation_style: inline
   include_appendix: true
   max_report_size_mb: 100.0
 
-# Logging Configuration
+# Logging
 logging:
   level: INFO
   format: json
@@ -135,68 +188,57 @@ logging:
   max_file_size_mb: 100.0
   backup_count: 5
 
-# Testing Configuration
+# Testing
 testing:
   enabled: true
   coverage_target: 0.8
   parallel_workers: 4
   timeout: 300
 
-# Enhanced Chunking Configuration
+# Chunking
 chunking:
-  # Default settings
   default_chunk_size: 512
   default_overlap: 64
   min_chunk_size: 128
   max_chunk_size: 1024
-  
-  # Document-type-specific settings
   strategies:
     markdown:
       chunk_size: 512
       overlap: 64
       primary_strategy: header_based
       secondary_strategy: paragraph_based
-    
     academic:
       chunk_size: 512
-      overlap: 96  # More overlap for academic
+      overlap: 96
       primary_strategy: header_based
       secondary_strategy: paragraph_based
-    
     plain_text:
       chunk_size: 512
       overlap: 64
       primary_strategy: semantic
       secondary_strategy: paragraph_based
-    
     code:
-      chunk_size: 256  # Smaller chunks for code
-      overlap: 32  # Less overlap for code
+      chunk_size: 256
+      overlap: 32
       primary_strategy: fixed_size
       secondary_strategy: sentence_based
-    
     image_ocr:
       chunk_size: 512
       overlap: 64
       primary_strategy: paragraph_based
       secondary_strategy: fixed_size
-    
     audio_transcript:
       chunk_size: 512
-      overlap: 96  # More overlap for transcripts
+      overlap: 96
       primary_strategy: paragraph_based
       secondary_strategy: sentence_based
-    
     video_transcript:
       chunk_size: 512
-      overlap: 96  # More overlap for transcripts
+      overlap: 96
       primary_strategy: paragraph_based
       secondary_strategy: sentence_based
-  
-  # Quality metrics
   quality_metrics:
     enabled: true
-    track_coherence: false  # Requires embeddings
-    track_boundary_accuracy: false  # Requires ground truth
-    track_retrieval_hit_rate: false  # Requires retrieval testing
+    track_coherence: false
+    track_boundary_accuracy: false
+    track_retrieval_hit_rate: false

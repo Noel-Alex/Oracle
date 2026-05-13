@@ -1,0 +1,12 @@
+# Ignore venvs, caches, and large data dirs during docker build
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+.venv-old/
+data/
+.git/
+.pytest_cache/
+*.egg-info/
+dist/
+build/

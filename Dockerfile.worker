@@ -1,0 +1,58 @@
+# syntax=docker/dockerfile:1
+# ---------------------------------------------------------------------------
+# ORACLE Ingestion Worker Image
+# ---------------------------------------------------------------------------
+# Python 3.12 base with all ingestion dependencies (no GPU inside container
+# — GPU access is to external TEI / GLiNER services on the host network).
+# The worker connects to NATS JetStream and processes capability-based tasks.
+
+FROM python:3.12-slim AS base
+
+# Prevent Python from writing .pyc and enable unbuffered output
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+WORKDIR /app
+
+# ---------------------------------------------------------------------------
+# Install system deps for document parsing (PyMuPDF, docling, etc.)
+# ---------------------------------------------------------------------------
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+        curl \
+        tini \
+        libglib2.0-0 \
+        libsm6 \
+        libxrender1 \
+        libxext6 \
+        libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
+# ---------------------------------------------------------------------------
+# Install Python dependencies from pyproject.toml
+# ---------------------------------------------------------------------------
+# Copy only build-system and deps first for layer caching
+COPY pyproject.toml .
+RUN pip install --quiet hatchling && \
+    pip install --quiet . && \
+    # Ensure nats-py is present (it was missing from pyproject.toml deps)
+    pip install --quiet nats-py structlog
+
+# ---------------------------------------------------------------------------
+# Copy oracle package source
+# ---------------------------------------------------------------------------
+COPY oracle/ oracle/
+COPY tests/ tests/
+
+# ---------------------------------------------------------------------------
+# Entrypoint uses tini for proper signal handling (SIGTERM propagation)
+# ---------------------------------------------------------------------------
+ENTRYPOINT ["tini", "--", "python", "-m", "oracle.worker"]
+
+# Default health check (overridden by docker-compose healthcheck)
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD curl -sf http://localhost:8080/health || exit 1
+
+EXPOSE 8080

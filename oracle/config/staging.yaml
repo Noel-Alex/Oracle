@@ -1,7 +1,6 @@
 # ORACLE Staging Environment Configuration
-# This file contains configuration for staging environments.
+# Staging uses remote services, moderate resources.
 
-# Environment
 environment: staging
 machine_type: server
 
@@ -17,64 +16,52 @@ directories:
   test_corpus: /oracle/test_corpus
   test_corpus_ground_truth: /oracle/test_corpus_ground_truth
 
-# Neo4j (staging server)
+# Remote staging services
+nats:
+  url: nats://staging-nats.internal:4222
+  token: ""
+
+litellm:
+  host: staging-litellm.internal
+  port: 4000
+  master_key: ${LITELLM_MASTER_KEY}
+
 neo4j:
   uri: bolt://staging-neo4j.internal:7687
-  username: neo4j
   password: ${NEO4J_PASSWORD}
-  database: neo4j
-  max_pool_size: 100
-  connection_timeout: 30
-  max_transaction_retry_time: 30
 
-# Qdrant (staging server)
 qdrant:
   host: staging-qdrant.internal
   port: 6333
   grpc_port: 6334
   collection_name: oracle_corpus_staging
-  timeout: 60
   prefer_grpc: true
 
-# Embedding (staging GPU server)
 embedding:
   host: staging-embedding.internal
   port: 7997
   model: jinaai/jina-embeddings-v5-text-small
   dimension: 1024
   batch_size: 64
-  timeout: 120
 
-# Entity Extraction (staging GPU server)
 entity_extraction:
   model: fastino/gliner2-base-v1
   device: cuda
   batch_size: 128
-  confidence_threshold: 0.5
-  include_spans: true
-  max_entities_per_chunk: 50
 
-# Ingestion (staging settings)
+# Worker (staging -- moderate concurrency)
+worker:
+  role: worker
+  capabilities: [parsing, embedding, extraction]
+  max_concurrent_tasks: 8
+  health_port: 8080
+
 ingestion:
   workers: 8
   batch_size: 64
-  chunk_size: 512
-  chunk_overlap: 64
   max_queue_size: 1000
-  parse_timeout: 300
-  embed_timeout: 120
-  extract_timeout: 60
 
-# GPU (staging settings)
-gpu:
-  device: cuda
-  mutex_timeout: 300
-  max_vram_usage_gb: 12.0
-  enable_flash_attention: true
-  enable_quantization: true
-  quantization_bits: 4
-
-# Logging (staging settings)
+# Logging
 logging:
   level: INFO
   format: json
@@ -83,7 +70,7 @@ logging:
   max_file_size_mb: 500.0
   backup_count: 10
 
-# Testing (disabled for staging)
+# Testing (disabled in staging)
 testing:
   enabled: false
   coverage_target: 0.0

@@ -21,6 +21,17 @@ from pathlib import Path
 from typing import Optional, Dict, Any, List, Callable
 import structlog
 
+from oracle.ingestion.metrics import (
+    get_metrics_collector,
+    ContractMetricsCollector,
+    ingestion_parsing_rate_docs_per_second,
+    ingestion_chunking_rate_chunks_per_second,
+    ingestion_embedding_rate_chunks_per_second,
+    ingestion_extraction_rate_chunks_per_second,
+    ingestion_error_rate_percent,
+    ingestion_queue_size,
+)
+
 from oracle.ingestion.file_discovery_v2 import (
     FileDiscoveryWorker,
     FileFilter,
@@ -231,6 +242,7 @@ class IngestionCoordinator:
         """
         self.config = config
         self.progress_callback = progress_callback
+        self.metrics: ContractMetricsCollector = get_metrics_collector()
         
         # Initialize workers
         self._discovery_worker = FileDiscoveryWorker(
@@ -471,7 +483,12 @@ class IngestionCoordinator:
         
         elapsed = time.time() - start_time
         self._stats.parsing_time_seconds = elapsed
-        
+
+        if self._stats.files_parsed > 0:
+            rate = self._stats.files_parsed / elapsed if elapsed > 0 else 0
+            self.metrics.record_throughput("parsing", self._stats.files_parsed, elapsed)
+            ingestion_parsing_rate_docs_per_second.set(rate)
+
         logger.info(
             "parsing_stage_completed",
             documents_parsed=len(self._parsed_documents),
@@ -501,7 +518,12 @@ class IngestionCoordinator:
         
         elapsed = time.time() - start_time
         self._stats.chunking_time_seconds = elapsed
-        
+
+        if self._stats.chunks_created > 0:
+            rate = self._stats.chunks_created / elapsed if elapsed > 0 else 0
+            self.metrics.record_throughput("chunking", self._stats.chunks_created, elapsed)
+            ingestion_chunking_rate_chunks_per_second.set(rate)
+
         logger.info(
             "chunking_stage_completed",
             documents_chunked=self._stats.documents_chunked,
@@ -548,6 +570,11 @@ class IngestionCoordinator:
         elapsed = time.time() - start_time
         self._stats.embedding_time_seconds = elapsed
 
+        if self._stats.chunks_embedded > 0:
+            rate = self._stats.chunks_embedded / elapsed if elapsed > 0 else 0
+            self.metrics.record_throughput("embedding", self._stats.chunks_embedded, elapsed)
+            ingestion_embedding_rate_chunks_per_second.set(rate)
+
         logger.info(
             "embedding_stage_completed",
             chunks_embedded=self._stats.chunks_embedded,
@@ -591,6 +618,11 @@ class IngestionCoordinator:
 
         elapsed = time.time() - start_time
         self._stats.entity_extraction_time_seconds = elapsed
+
+        if self._stats.entities_extracted > 0:
+            rate = len(results) / elapsed if elapsed > 0 else 0
+            self.metrics.record_throughput("extraction", len(results), elapsed)
+            ingestion_extraction_rate_chunks_per_second.set(rate)
 
         logger.info(
             "entity_extraction_stage_completed",
