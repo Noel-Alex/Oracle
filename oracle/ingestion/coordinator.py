@@ -570,7 +570,6 @@ class IngestionCoordinator:
         ]
 
         # Use batch processing from entity extraction pool
-        from oracle.ingestion.entity_extraction_optimized import AsyncEntityExtractionPool
         entity_pool = AsyncEntityExtractionPool(
             max_workers=self.config.max_workers,
             worker_config={
