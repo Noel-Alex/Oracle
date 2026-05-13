@@ -356,7 +356,7 @@ async def run_complete_e2e_test(
     # Verify Qdrant storage
     print(f"\n🔍 Verifying Qdrant storage...")
     import httpx
-    await asyncio.sleep(0.5)  # Allow Qdrant to index
+    await asyncio.sleep(5.0)  # Allow Qdrant to persist all vectors (increased from 0.5s)
     response = httpx.get(
         f"{config.vector_store_url}/collections/{config.vector_store_collection}",
         timeout=5.0,
