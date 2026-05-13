@@ -208,6 +208,37 @@ from oracle.ingestion.ledger import (
     FileStatus,
 )
 
+# --- NATS pipeline dispatch ---
+from oracle.ingestion.dispatcher import (
+    FileDiscoveryDispatcher,
+    PipelineStageHandler,
+    ParseResultHandler,
+    ChunkResultHandler,
+    EmbedResultHandler,
+    ExtractResultHandler,
+    GraphResultHandler,
+    PipelineRouter,
+    PipelineContext,
+    create_pipeline_components,
+    close_pipeline_components,
+    # Stage constants
+    STAGE_PARSE,
+    STAGE_CHUNK,
+    STAGE_EXTRACT,
+    STAGE_EMBED,
+    STAGE_QDRANT,
+    STAGE_GRAPH,
+)
+
+from oracle.ingestion.pipeline_worker import (
+    ParseWorker,
+    ChunkWorker,
+    ExtractWorker,
+    EmbedWorker,
+    GraphWorker,
+    WORKER_CLASSES,
+)
+
 __all__ = [
     # Parser
     "DocumentParser",
@@ -346,4 +377,29 @@ __all__ = [
     "FailedEntry",
     "StageStatus",
     "FileStatus",
+    # NATS pipeline dispatch
+    "FileDiscoveryDispatcher",
+    "PipelineStageHandler",
+    "ParseResultHandler",
+    "ChunkResultHandler",
+    "EmbedResultHandler",
+    "ExtractResultHandler",
+    "GraphResultHandler",
+    "PipelineRouter",
+    "PipelineContext",
+    "create_pipeline_components",
+    "close_pipeline_components",
+    "STAGE_PARSE",
+    "STAGE_CHUNK",
+    "STAGE_EXTRACT",
+    "STAGE_EMBED",
+    "STAGE_QDRANT",
+    "STAGE_GRAPH",
+    # Pipeline workers
+    "ParseWorker",
+    "ChunkWorker",
+    "ExtractWorker",
+    "EmbedWorker",
+    "GraphWorker",
+    "WORKER_CLASSES",
 ]

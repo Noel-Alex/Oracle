@@ -1,64 +1,138 @@
 # syntax=docker/dockerfile:1
-# ---------------------------------------------------------------------------
-# ORACLE Ingestion Worker Image
-# ---------------------------------------------------------------------------
-# Python 3.12 base with all ingestion dependencies (no GPU inside container
-# — GPU access is to external TEI / GLiNER services on the host network).
-# The worker connects to NATS JetStream and processes capability-based tasks.
+# ============================================================================
+# ORACLE Ingestion Worker -- Docker Image
+# ============================================================================
+# Multi-stage build with uv for fast, reproducible installs.
+#
+# Variants:
+#   CPU:  docker build -f Dockerfile.worker --target cpu -t oracle-worker:latest .
+#   GPU:  docker build -f Dockerfile.worker --target gpu -t oracle-worker:gpu .
+#
+# Entrypoint (docker/worker/entrypoint.sh) reads these env vars:
+#   ORACLE_WORKER_ID, ORACLE_NATS_URL, ORACLE_QDRANT_URL, ORACLE_TEI_URL,
+#   ORACLE_CAPABILITIES, ORACLE_HEALTH_PORT
+#   LITELLM_URL, NEO4J_URI, QDRANT_URL, POSTGRES_DSN
+# ============================================================================
 
+# ---------------------------------------------------------------------------
+# Shared base image
+# ---------------------------------------------------------------------------
 FROM python:3.12-slim AS base
 
-# Prevent Python from writing .pyc and enable unbuffered output
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+    PATH="/root/.local/bin:$PATH"
 
 WORKDIR /app
 
-# ---------------------------------------------------------------------------
-# Install system deps for document parsing (PyMuPDF, docling, etc.)
-# ---------------------------------------------------------------------------
+# Install tini (signal proxy), curl, netcat for health checks and connectivity
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
         curl \
         tini \
-        libglib2.0-0 \
-        libsm6 \
-        libxrender1 \
-        libxext6 \
-        libgomp1 \
-    && rm -rf /var/lib/apt/lists/*
+        netcat-openbsd \
+    && rm -rf /var/lib/apt/lists/* && \
+    curl -LsSf https://astral.sh/uv/install.sh | sh
+
+# Copy dependency manifest for layer caching
+COPY pyproject.toml README.md ./
 
 # ---------------------------------------------------------------------------
-# Install Oracle ingestion dependencies.
-# The worker container delegates GPU work to external services (TEI for
-# embeddings, GLiNER for entity extraction) so it only needs the lightweight
-# API-level packages.  Heavy ML deps (torch, gliner, infinity-emb) live in
-# the host GPU containers, not here.
-# nats-py added here (was missing from pyproject.toml deps).
+# CPU-only variant
 # ---------------------------------------------------------------------------
-COPY pyproject.toml .
-RUN pip install --quiet \
+FROM base AS cpu-deps
+
+# Install CPU-only torch first so docling picks it up instead of pulling CUDA torch (~2GB)
+RUN uv pip install --system \
+    torch --index-url https://download.pytorch.org/whl/cpu && \
+    uv pip install --system \
     pydantic 'pydantic-settings>=2.0' pyyaml 'python-dotenv>=1.0' \
-    aiohttp aiofiles \
+    aiohttp aiofiles 'httpx>=0.27' \
     'nats-py>=2.7' 'structlog>=23.2' \
     'neo4j>=5.14' 'qdrant-client>=1.7' \
-    'pymupdf>=1.23' 'python-docx>=1.1' 'pillow>=10'
+    'pymupdf>=1.23' 'python-docx>=1.1' 'pillow>=10' \
+    'docling>=0.1' \
+    fastapi uvicorn
 
-# ---------------------------------------------------------------------------
-# Copy oracle package source
-# ---------------------------------------------------------------------------
-COPY oracle/ oracle/
-COPY tests/ tests/
+FROM base AS cpu
 
-# ---------------------------------------------------------------------------
-# Entrypoint uses tini for proper signal handling (SIGTERM propagation)
-# ---------------------------------------------------------------------------
-ENTRYPOINT ["tini", "--", "python", "-m", "oracle.worker"]
+# Copy deps from cpu-deps stage
+COPY --from=cpu-deps /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
+COPY --from=cpu-deps /usr/local/bin /usr/local/bin
 
-# Default health check (overridden by docker-compose healthcheck)
+# Copy ORACLE source and entrypoint
+COPY oracle/ ./oracle/
+COPY docker/worker/entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+
+# Non-root user for security
+RUN useradd -m -u 1000 oracle && \
+    chown -R oracle:oracle /app && \
+    chown oracle:oracle /entrypoint.sh
+
+USER oracle
+
+ENV ORACLE_NATS_URL="nats://nats:4222" \
+    ORACLE_QDRANT_URL="http://qdrant:6333" \
+    ORACLE_TEI_URL="http://tei-emb:80" \
+    ORACLE_HEALTH_PORT="8080" \
+    LITELLM_URL="http://litellm:4000" \
+    NEO4J_URI="bolt://neo4j:7687" \
+    QDRANT_URL="http://qdrant:6333" \
+    POSTGRES_DSN="postgresql://oracle:***@postgres:5432/oracle"
+
+EXPOSE 8080
+ENTRYPOINT ["tini", "--", "/entrypoint.sh"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD curl -sf http://localhost:8080/health || exit 1
 
+# ---------------------------------------------------------------------------
+# GPU-capable variant
+# ---------------------------------------------------------------------------
+FROM base AS gpu-deps
+
+# Install torch with CUDA first (biggest layer)
+RUN uv pip install --system \
+    torch --index-url https://download.pytorch.org/whl/cu124 && \
+    uv pip install --system \
+    pydantic 'pydantic-settings>=2.0' pyyaml 'python-dotenv>=1.0' \
+    aiohttp aiofiles 'httpx>=0.27' \
+    'nats-py>=2.7' 'structlog>=23.2' \
+    'neo4j>=5.14' 'qdrant-client>=1.7' \
+    'pymupdf>=1.23' 'python-docx>=1.1' 'pillow>=10' \
+    'docling>=0.1' \
+    fastapi uvicorn \
+    'gliner>=0.1' \
+    'infinity-emb>=0.0.30' \
+    'transformers>=4.35' --index-url https://download.pytorch.org/whl/cu124
+
+FROM base AS gpu
+
+COPY --from=gpu-deps /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
+COPY --from=gpu-deps /usr/local/bin /usr/local/bin
+
+# Copy ORACLE source and entrypoint
+COPY oracle/ ./oracle/
+COPY docker/worker/entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+
+ENV CUDA_VISIBLE_DEVICES=0 \
+    ORACLE_NATS_URL="nats://nats:4222" \
+    ORACLE_QDRANT_URL="http://qdrant:6333" \
+    ORACLE_TEI_URL="http://tei-emb:80" \
+    ORACLE_HEALTH_PORT="8080" \
+    LITELLM_URL="http://litellm:4000" \
+    NEO4J_URI="bolt://neo4j:7687" \
+    QDRANT_URL="http://qdrant:6333" \
+    POSTGRES_DSN="postgresql://oracle:***@postgres:5432/oracle"
+
+# Non-root user for security
+RUN useradd -m -u 1000 oracle && \
+    chown -R oracle:oracle /app && \
+    chown oracle:oracle /entrypoint.sh
+
+USER oracle
 EXPOSE 8080
+ENTRYPOINT ["tini", "--", "/entrypoint.sh"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD curl -sf http://localhost:8080/health || exit 1

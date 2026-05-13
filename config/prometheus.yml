@@ -1,0 +1,78 @@
+# Prometheus configuration for ORACLE swarm
+# Scrape targets:
+#   - ORACLE worker /metrics endpoints
+#   - Pool manager /metrics
+#   - NATS monitoring API
+#   - Neo4j metrics
+#   - Qdrant metrics
+#   - PostgreSQL metrics
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  scrape_timeout: 10s
+
+scrape_configs:
+  # ORACLE Workers (health port exposes /metrics)
+  - job_name: 'oracle-workers'
+    static_configs:
+      - targets:
+          - 'oracle-worker:18080'
+        labels:
+          component: worker
+    metrics_path: /metrics
+    scrape_interval: 10s
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+
+  # Pool Manager
+  - job_name: 'oracle-pool-manager'
+    static_configs:
+      - targets:
+          - 'host.docker.internal:18080'
+        labels:
+          component: pool_manager
+
+  # NATS Monitoring
+  - job_name: 'oracle-nats'
+    static_configs:
+      - targets:
+          - 'oracle-nats:8222'
+        labels:
+          component: nats
+    metrics_path: /varz
+    scrape_interval: 15s
+
+  # Neo4j
+  - job_name: 'oracle-neo4j'
+    static_configs:
+      - targets:
+          - 'oracle-neo4j:7474'
+        labels:
+          component: neo4j
+
+  # Qdrant
+  - job_name: 'oracle-qdrant'
+    static_configs:
+      - targets:
+          - 'oracle-qdrant:6333'
+        labels:
+          component: qdrant
+    metrics_path: /telemetry/metrics
+
+  # PostgreSQL (if exporter sidecar is added)
+  - job_name: 'oracle-postgres'
+    static_configs:
+      - targets:
+          - 'oracle-postgres:9187'
+        labels:
+          component: postgres
+
+  # Process-level metrics for the host
+  - job_name: 'oracle-node'
+    static_configs:
+      - targets:
+          - 'host.docker.internal:9100'
+        labels:
+          component: node

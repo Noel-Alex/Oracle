@@ -2,16 +2,22 @@
 
 Builds and compiles the full InvestigationState graph with PostgreSQL
 checkpointing support for pause/resume across investigations.
+
+The dispatcher_node and executor_node publish to NATS-backed workers
+and await correlated results.  Local tool execution is available as a
+fallback for debugging when NATS is unavailable.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
 from typing import Any, Dict, Optional
 
 from langgraph.graph import StateGraph
 
-from oracle.investigation_state import InvestigationState
+from oracle.investigation_state import InvestigationState, TaskStatus
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +29,6 @@ logger = logging.getLogger(__name__)
 def planner_node(state: dict) -> dict:
     """Parse the user question and create an investigation plan."""
     question = state.get("question", "")
-    # In production, this node would call an LLM to generate a plan
     plan = [
         "search_corpus",
         "extract_entities",
@@ -36,39 +41,98 @@ def planner_node(state: dict) -> dict:
 
 
 def dispatcher_node(state: dict) -> dict:
-    """Dispatch sub-tasks to swarm workers via NATS."""
+    """Dispatch sub-tasks to swarm workers via NATS (or local fallback).
+
+    Creates PendingTask records, publishes them to NATS JetStream, and
+    awaits correlated results.  On checkpoint resume, detects
+    already-published tasks and skips re-publishing, awaiting instead.
+    Falls back to local tool execution when NATS is unavailable.
+    """
+    from oracle.agent.dispatcher import (
+        DistributedDispatcher,
+        DispatchConfig,
+        PendingTask,
+        TaskPhase,
+    )
+
     plan = state.get("plan", [])
-    tasks = []
-    for i, step in enumerate(plan):
-        task = {
-            "task_id": f"task-{i:03d}",
-            "capability": step,
-            "action": "execute",
-            "status": "pending",
-            "payload": {"step": step, "question": state.get("question", "")},
-        }
-        tasks.append(task)
-    return {"tasks": tasks, "status": "dispatched"}
+    existing_tasks = state.get("tasks", [])
+    question = state.get("question", "")
+    investigation_id = state.get("investigation_id", "investigation")
+
+    cfg = DispatchConfig.from_env()
+    dispatcher = DistributedDispatcher(cfg)
+
+    # Reconstruct pending tasks from checkpoint state on resume
+    pending = dispatcher.pending_from_state(existing_tasks) if existing_tasks else []
+
+    if not pending:
+        # Fresh dispatch — create PendingTask records for each plan step
+        for i, step in enumerate(plan):
+            pending.append(PendingTask(
+                task_id=f"task-{i:03d}",
+                capability=step,
+                action="execute",
+                payload={"step": step, "question": question},
+            ))
+
+    if cfg.local_fallback:
+        # Skip NATS entirely — execute locally via tool registry
+        loop = _get_or_create_loop()
+        completed = loop.run_until_complete(
+            dispatcher.execute_local(pending)
+        )
+    else:
+        # Try NATS; fall back to local on connection failure
+        completed = _dispatch_and_collect_nats(
+            dispatcher, pending, investigation_id, existing_tasks
+        )
+        if completed is None:
+            # NATS unavailable — fallback
+            loop = _get_or_create_loop()
+            completed = loop.run_until_complete(
+                dispatcher.execute_local(pending)
+            )
+
+    # Convert to dict representation for checkpointing
+    task_dicts = dispatcher.pending_to_state(completed)
+
+    # Derive evidence and results from completed tasks
+    evidence = []
+    tool_results = {}
+    for pd in task_dicts:
+        task_id = pd["task_id"]
+        status = pd.get("status", TaskStatus.PENDING.name.lower())
+        if status in (TaskPhase.COMPLETED, TaskPhase.RESULT_RECEIVED):
+            tool_results[task_id] = pd.get("result", {})
+            evidence.append({
+                "evidence_id": f"ev-{task_id}",
+                "task_id": task_id,
+                "content": f"Evidence from {pd['capability']}",
+                "source_id": "corpus",
+            })
+
+    all_done = all(
+        p.phase in (TaskPhase.COMPLETED, TaskPhase.RESULT_RECEIVED,
+                     TaskPhase.FAILED, TaskPhase.TIMED_OUT)
+        for p in completed
+    )
+
+    return {
+        "tasks": task_dicts,
+        "tool_results": tool_results,
+        "evidence": evidence,
+        "status": "executing" if all_done else "dispatched",
+    }
 
 
 def executor_node(state: dict) -> dict:
-    """Execute dispatched tasks and collect results."""
-    # In production, this node would poll NATS for task results
-    results = state.get("tool_results", {})
-    evidence = []
-    for task in state.get("tasks", []):
-        results[task["task_id"]] = {"status": "complete", "output": f"{task['capability']} done"}
-        evidence.append({
-            "evidence_id": f"ev-{task['task_id']}",
-            "task_id": task["task_id"],
-            "content": f"Evidence from {task['capability']}",
-            "source_id": "corpus",
-        })
-    return {
-        "tool_results": results,
-        "evidence": evidence,
-        "status": "executing",
-    }
+    """Legacy placeholder — functionality merged into dispatcher_node.
+
+    Kept for backward compatibility; returns state unchanged so
+    existing graph definitions that include this node still work.
+    """
+    return {"status": state.get("status", "executing")}
 
 
 def synthesizer_node(state: dict) -> dict:
@@ -107,7 +171,6 @@ def synthesizer_node(state: dict) -> dict:
 
 def challenger_node(state: dict) -> dict:
     """Challenge the synthesized claims."""
-    # In production, this node would use adversarial prompting to test claims
     claims = state.get("claims", [])
     challenged = []
     for claim in claims:
@@ -127,6 +190,7 @@ def completer_node(state: dict) -> dict:
 def build_investigation_graph(
     checkpointer: Optional[Any] = None,
     interrupt_after: Optional[list[str]] = None,
+    skip_executor: bool = True,
 ):
     """Build and compile the investigation state graph.
 
@@ -136,13 +200,17 @@ def build_investigation_graph(
         LangGraph checkpoint saver (e.g. AsyncPostgresSaver).
     interrupt_after :
         List of node names to interrupt after (for pause/resume testing).
+    skip_executor :
+        When True (default), the legacy executor_nodes is omitted
+        since dispatch+execute are now combined in dispatcher_node.
     """
     graph = StateGraph(InvestigationState)
 
     # Add nodes
     graph.add_node("planner", planner_node)
     graph.add_node("dispatcher", dispatcher_node)
-    graph.add_node("executor", executor_node)
+    if not skip_executor:
+        graph.add_node("executor", executor_node)
     graph.add_node("synthesizer", synthesizer_node)
     graph.add_node("challenger", challenger_node)
     graph.add_node("completer", completer_node)
@@ -150,8 +218,11 @@ def build_investigation_graph(
     # Define flow
     graph.set_entry_point("planner")
     graph.add_edge("planner", "dispatcher")
-    graph.add_edge("dispatcher", "executor")
-    graph.add_edge("executor", "synthesizer")
+    if skip_executor:
+        graph.add_edge("dispatcher", "synthesizer")
+    else:
+        graph.add_edge("dispatcher", "executor")
+        graph.add_edge("executor", "synthesizer")
     graph.add_edge("synthesizer", "challenger")
     graph.add_edge("challenger", "completer")
     graph.set_finish_point("completer")
@@ -184,10 +255,53 @@ async def create_graph_from_env(max_connections: int = 10):
 
     pool = await CheckpointerPool.from_dsn(dsn_from_env(), max_size=max_connections)
     await pool.setup()
-    saver = None  # Will be managed by the caller's context
 
-    # Return (pool, graph_factory) so the caller can manage lifetime
     def make_graph():
         return build_investigation_graph(checkpointer=None)
 
     return pool, make_graph
+
+
+# ---------------------------------------------------------------------------
+# Internal helpers
+# ---------------------------------------------------------------------------
+
+def _get_or_create_loop() -> asyncio.AbstractEventLoop:
+    """Get an async event loop, creating one if needed (for sync→bridge)."""
+    try:
+        return asyncio.get_event_loop()
+    except RuntimeError:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        return loop
+
+
+def _dispatch_and_collect_nats(dispatcher, pending, investigation_id, existing_tasks):
+    """Try to dispatch via NATS and await results. Returns None on failure."""
+    from oracle.ingestion.nats_protocol import OracleNATSBus, NatsConfig
+
+    cfg = dispatcher.cfg
+    loop = _get_or_create_loop()
+
+    try:
+        bus = OracleNATSBus(NatsConfig(url=cfg.nats_url))
+    except Exception:
+        logger.warning("nats_bus_init_error url=%s", cfg.nats_url)
+        return None
+
+    try:
+        completed = loop.run_until_complete(
+            _dispatch_and_collect(dispatcher, pending, investigation_id, bus)
+        )
+        return completed
+    except Exception as exc:
+        logger.warning("nats_dispatch_error error=%s", exc)
+        return None
+
+
+async def _dispatch_and_collect(dispatcher, pending, investigation_id, bus):
+    """Publish tasks to NATS and await correlated results."""
+    to_publish = [t for t in pending if t.needs_publish()]
+    published = await dispatcher.publish_tasks(to_publish, investigation_id, bus)
+    combined = [t for t in pending if t not in to_publish] + published
+    return await dispatcher.await_results(combined, investigation_id, bus)

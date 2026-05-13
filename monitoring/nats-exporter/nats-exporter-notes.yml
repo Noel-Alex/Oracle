@@ -1,0 +1,8 @@
+# NATS Exporter Configuration
+# NATS monitoring via /varz, /connz, /subz HTTP endpoints
+# Note: NATS doesn't have a dedicated Prometheus exporter;
+# we scrape its monitoring endpoints directly via NATS Prometheus plugin.
+# The NATS monitoring HTTP endpoint on :8222 provides JSON data.
+
+# We'll use the official nats-server /metrics endpoint if available.
+# NATS 2.10+ has built-in Prometheus metrics via /metrics.

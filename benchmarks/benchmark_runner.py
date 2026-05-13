@@ -1116,6 +1116,15 @@ async def main():
     report_gen = ReportGenerator(Path(args.output_dir))
     report_path = report_gen.generate(results, resource_deltas, system_info, total_duration)
 
+    # -- Write to experiment registry --
+    try:
+        from oracle.benchmark_registry import BenchmarkRegistry
+        registry = BenchmarkRegistry()
+        registry.record_from_report(str(report_path))
+        print(f"Registry: {registry.path} ({len(registry.list())} total entries)")
+    except Exception as e:
+        print(f"Registry write skipped: {e}", file=sys.stderr)
+
     print("=" * 70)
     print("BENCHMARK SUMMARY")
     print("=" * 70)

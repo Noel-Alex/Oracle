@@ -232,6 +232,32 @@ class ComprehensiveThroughputTest:
 
         logger.info("results_saved", output_file=output_file)
 
+        # -- Write to experiment registry --
+        try:
+            from oracle.benchmark_registry import BenchmarkRegistry
+            registry = BenchmarkRegistry()
+            registry.record_from_test(
+                test_name="comprehensive_throughput",
+                metrics={
+                    "files_per_second": self.results.get("files_per_second", 0),
+                    "chunks_per_second": self.results.get("chunks_per_second", 0),
+                    "entities_per_second": self.results.get("entities_per_second", 0),
+                },
+                duration=self.results.get("total_time_seconds", 0),
+                status="passed" if not self.results.get("errors") else "failed",
+                error="; ".join(self.results.get("errors", [])[:5]) if self.results.get("errors") else None,
+                timings={
+                    "parsing": self.results.get("parsing", {}).get("time_seconds", 0),
+                    "chunking": self.results.get("chunking", {}).get("time_seconds", 0),
+                    "entity_extraction": self.results.get("entity_extraction", {}).get("time_seconds", 0),
+                    "embedding": self.results.get("embedding", {}).get("time_seconds", 0),
+                    "vector_storage": self.results.get("vector_storage", {}).get("time_seconds", 0),
+                },
+                corpus_path=self.results.get("test_corpus_dir", ""),
+            )
+        except Exception:
+            pass  # Registry is non-blocking
+
 
 async def main():
     """Main entry point."""

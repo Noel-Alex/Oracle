@@ -1,0 +1,48 @@
+# Grafana Datasources Provisioning
+# Auto-configures Prometheus, Loki, and Alertmanager datasources on first boot
+
+apiVersion: 1
+
+datasources:
+  # -----------------------------------------------------------------------
+  # Prometheus — Metrics backend
+  # -----------------------------------------------------------------------
+  - name: Prometheus
+    type: prometheus
+    access: proxy
+    uid: prometheus
+    url: http://prometheus:9090
+    isDefault: true
+    editable: true
+    jsonData:
+      timeInterval: '15s'
+      httpMethod: POST
+      exemplarTraceIdDestinations:
+        - name: traceID
+          datasourceUid: 'loki'
+
+  # -----------------------------------------------------------------------
+  # Loki — Log aggregation backend
+  # -----------------------------------------------------------------------
+  - name: Loki
+    type: loki
+    access: proxy
+    uid: loki
+    url: http://loki:3100
+    editable: true
+    jsonData:
+      maxLines: 1000
+      derivedFields:
+        - name: traceID
+          datasourceUid: 'prometheus'
+          matcherRegex: 'trace_id=([a-f0-9-]+)'
+          url: '$${__value.raw}'
+
+  - name: Alertmanager
+    type: alertmanager
+    access: proxy
+    uid: alertmanager
+    url: http://alertmanager:9093
+    editable: true
+    jsonData:
+      implementation: prometheus

@@ -1,0 +1,22 @@
+# ALERTMANAGER: Alert routing and notifications for ORACLE monitoring.
+# Optional — included for completeness but minimal config.
+
+global:
+  resolve_timeout: 5m
+
+route:
+  group_by: ['alertname', 'job']
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  receiver: 'null-receiver'
+
+receivers:
+  - name: 'null-receiver'
+
+inhibit_rules:
+  - source_matchers:
+      - severity = "critical"
+    target_matchers:
+      - severity = "warning"
+    equal: ['alertname', 'job']

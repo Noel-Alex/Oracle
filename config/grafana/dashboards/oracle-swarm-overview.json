@@ -1,0 +1,237 @@
+{
+  "dashboard": {
+    "id": null,
+    "uid": "oracle-swarm-overview",
+    "title": "ORACLE Swarm Overview",
+    "tags": ["oracle", "swarm"],
+    "timezone": "browser",
+    "schemaVersion": 30,
+    "version": 1,
+    "refresh": "10s",
+    "panels": [
+      {
+        "id": 1,
+        "title": "Worker Task Throughput",
+        "type": "timeseries",
+        "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+        "targets": [
+          {
+            "expr": "rate(oracle_task_total{status=\"success\"}[5m])",
+            "legendFormat": "{{capability}} - success"
+          },
+          {
+            "expr": "rate(oracle_task_total{status=\"failure\"}[5m])",
+            "legendFormat": "{{capability}} - failure"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "ops",
+            "thresholds": {
+              "steps": [
+                { "color": "green", "value": null },
+                { "color": "red", "value": 0.001 }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "id": 2,
+        "title": "Task Duration Percentiles",
+        "type": "timeseries",
+        "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+        "targets": [
+          {
+            "expr": "histogram_quantile(0.50, sum(rate(oracle_task_duration_seconds_bucket[5m])) by (le, capability))",
+            "legendFormat": "{{capability}} p50"
+          },
+          {
+            "expr": "histogram_quantile(0.95, sum(rate(oracle_task_duration_seconds_bucket[5m])) by (le, capability))",
+            "legendFormat": "{{capability}} p95"
+          },
+          {
+            "expr": "histogram_quantile(0.99, sum(rate(oracle_task_duration_seconds_bucket[5m])) by (le, capability))",
+            "legendFormat": "{{capability}} p99"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": { "unit": "s" }
+        }
+      },
+      {
+        "id": 3,
+        "title": "Active Tasks by Capability",
+        "type": "timeseries",
+        "gridPos": { "h": 8, "w": 8, "x": 0, "y": 8 },
+        "targets": [
+          {
+            "expr": "oracle_active_tasks",
+            "legendFormat": "{{capability}}"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": { "unit": "short" }
+        }
+      },
+      {
+        "id": 4,
+        "title": "Queue Depth",
+        "type": "gauge",
+        "gridPos": { "h": 8, "w": 8, "x": 8, "y": 8 },
+        "targets": [
+          {
+            "expr": "oracle_queue_depth",
+            "legendFormat": "{{capability}}"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "short",
+            "thresholds": {
+              "steps": [
+                { "color": "green", "value": null },
+                { "color": "yellow", "value": 100 },
+                { "color": "red", "value": 500 }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "id": 5,
+        "title": "Error Rate (5min window)",
+        "type": "stat",
+        "gridPos": { "h": 8, "w": 8, "x": 16, "y": 8 },
+        "targets": [
+          {
+            "expr": "rate(oracle_task_failures_total[5m])",
+            "legendFormat": "{{capability}} / {{error_type}}"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "short",
+            "thresholds": {
+              "steps": [
+                { "color": "green", "value": null },
+                { "color": "red", "value": 0.001 }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "id": 6,
+        "title": "Health Check Latency",
+        "type": "timeseries",
+        "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+        "targets": [
+          {
+            "expr": "histogram_quantile(0.95, rate(oracle_health_check_duration_seconds_bucket[5m]))",
+            "legendFormat": "{{worker_role}} p95"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": { "unit": "s" }
+        }
+      },
+      {
+        "id": 7,
+        "title": "Ingestion Throughput",
+        "type": "timeseries",
+        "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+        "targets": [
+          {
+            "expr": "ingestion_parsing_rate_docs_per_second",
+            "legendFormat": "parsing"
+          },
+          {
+            "expr": "ingestion_embedding_rate_chunks_per_second",
+            "legendFormat": "embedding"
+          },
+          {
+            "expr": "ingestion_extraction_rate_chunks_per_second",
+            "legendFormat": "extraction"
+          },
+          {
+            "expr": "ingestion_chunking_rate_chunks_per_second",
+            "legendFormat": "chunking"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": { "unit": "ops" }
+        }
+      },
+      {
+        "id": 8,
+        "title": "Infrastructure Latency (p95)",
+        "type": "timeseries",
+        "gridPos": { "h": 8, "w": 12, "x": 0, "y": 24 },
+        "targets": [
+          {
+            "expr": "histogram_quantile(0.95, rate(nats_publish_latency_ms_bucket[5m]))",
+            "legendFormat": "nats publish"
+          },
+          {
+            "expr": "histogram_quantile(0.95, rate(nats_consume_latency_ms_bucket[5m]))",
+            "legendFormat": "nats consume"
+          },
+          {
+            "expr": "histogram_quantile(0.95, rate(qdrant_write_latency_ms_bucket[5m]))",
+            "legendFormat": "qdrant write"
+          },
+          {
+            "expr": "histogram_quantile(0.95, rate(qdrant_query_latency_ms_bucket[5m]))",
+            "legendFormat": "qdrant query"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": { "unit": "ms" }
+        }
+      },
+      {
+        "id": 9,
+        "title": "GPU Resources",
+        "type": "timeseries",
+        "gridPos": { "h": 8, "w": 6, "x": 12, "y": 24 },
+        "targets": [
+          {
+            "expr": "gpu_vram_used_bytes / 1073741824",
+            "legendFormat": "GPU {{gpu_id}} VRAM (GB)"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": { "unit": "short", "min": 0 }
+        }
+      },
+      {
+        "id": 10,
+        "title": "GPU Temperature",
+        "type": "gauge",
+        "gridPos": { "h": 8, "w": 6, "x": 18, "y": 24 },
+        "targets": [
+          {
+            "expr": "gpu_temperature_celsius",
+            "legendFormat": "GPU {{gpu_id}}"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "celsius",
+            "min": 0,
+            "max": 100,
+            "thresholds": {
+              "steps": [
+                { "color": "green", "value": null },
+                { "color": "yellow", "value": 60 },
+                { "color": "red", "value": 80 }
+              ]
+            }
+          }
+        }
+      }
+    ]
+  },
+  "overwrite": true
+}

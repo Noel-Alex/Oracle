@@ -1,0 +1,295 @@
+# ORACLE Monitoring Stack Docker Compose
+# Adds: Prometheus, Grafana, Loki, Promtail, Node Exporter, cAdvisor,
+# GPU Exporter (profile: gpu), Alertmanager (optional), PostgreSQL exporter
+#
+# Usage:
+#   cd /home/nol/Documents/hermes-projects/oracle
+#   docker compose -f monitoring/docker-compose.monitoring.yml up -d
+#   docker compose -f monitoring/docker-compose.monitoring.yml down
+#
+# With GPU exporter (NVIDIA GPU required):
+#   docker compose -f monitoring/docker-compose.monitoring.yml --profile gpu up -d
+#
+# Combined with main stack (joins same network):
+#   docker compose -f docker-compose.yml -f monitoring/docker-compose.monitoring.yml up -d
+#
+# Prerequisites (start main ORACLE stack first):
+#   docker compose up -d
+
+services:
+  # -----------------------------------------------------------------------
+  # Prometheus — Metrics collection and storage
+  # -----------------------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:v2.51.2
+    container_name: oracle-prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=15d"
+      - "--storage.tsdb.wal-compression"
+      - "--web.enable-lifecycle"
+      - "--web.enable-admin-api"
+      - "--log.level=info"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+      - /etc/localtime:/etc/localtime:ro
+    ports:
+      - "127.0.0.1:19090:9090"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:9090/-/healthy"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 4g
+
+  # -----------------------------------------------------------------------
+  # Grafana — Dashboard and visualization
+  # -----------------------------------------------------------------------
+  grafana:
+    image: grafana/grafana-oss:11.0.0
+    container_name: oracle-grafana
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_SERVER_ROOT_URL=http://localhost:13000
+      - GF_ANALYTICS_REPORTING_ENABLED=false
+      - GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/var/lib/grafana/dashboards/system-overview.json
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:13000:3000"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget --spider -q http://localhost:3000/api/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+    depends_on:
+      prometheus:
+        condition: service_healthy
+
+  # -----------------------------------------------------------------------
+  # Loki — Log aggregation backend
+  # -----------------------------------------------------------------------
+  loki:
+    image: grafana/loki:2.9.8
+    container_name: oracle-loki
+    command:
+      - "-config.file=/etc/loki/loki-config.yml"
+    volumes:
+      - ./loki/loki-config.yml:/etc/loki/loki-config.yml:ro
+      - loki_data:/loki
+    ports:
+      - "127.0.0.1:13100:3100"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget --spider -q http://localhost:3100/ready || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 2g
+
+  # -----------------------------------------------------------------------
+  # Promtail — Log shipper (Docker container logs to Loki)
+  # Docker socket mount required for container label discovery.
+  # -----------------------------------------------------------------------
+  promtail:
+    image: grafana/promtail:2.9.8
+    container_name: oracle-promtail
+    command:
+      - "-config.file=/etc/promtail/promtail-config.yml"
+    volumes:
+      - ./promtail/promtail-config.yml:/etc/promtail/promtail-config.yml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - promtail_positions:/tmp
+    restart: unless-stopped
+    depends_on:
+      loki:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+
+  # -----------------------------------------------------------------------
+  # Node Exporter — Host hardware and OS metrics
+  # Uses host PID namespace and rootfs for full visibility.
+  # -----------------------------------------------------------------------
+  node-exporter:
+    image: prom/node-exporter:v1.8.1
+    container_name: oracle-node-exporter
+    command:
+      - "--path.rootfs=/host"
+      - "--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)"
+    pid: host
+    volumes:
+      - "/:/host:ro,rslave"
+      - "/etc/localtime:/etc/localtime:ro"
+    ports:
+      - "127.0.0.1:19100:9100"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:9100/metrics"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  # -----------------------------------------------------------------------
+  # cAdvisor — Container resource usage and performance metrics
+  # Mounts Docker socket, rootfs, and cgroup for container-level metrics.
+  # -----------------------------------------------------------------------
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    container_name: oracle-cadvisor
+    privileged: true
+    devices:
+      - "/dev/kmsg"
+    volumes:
+      - "/:/rootfs:ro,rslave"
+      - "/var/run:/var/run:rw"
+      - "/sys:/sys:ro,rslave"
+      - "/var/lib/docker/:/var/lib/docker:ro,rslave"
+      - "/dev/disk/:/dev/disk:ro"
+      - "/etc/localtime:/etc/localtime:ro"
+    ports:
+      - "127.0.0.1:18081:8080"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget --spider -q http://localhost:8080/healthz || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+
+  # -----------------------------------------------------------------------
+  # NVIDIA GPU Exporter --- GPU metrics (temperature, util, memory, power)
+  # Only available with --profile gpu --- requires NVIDIA drivers on host.
+  # -----------------------------------------------------------------------
+  gpu-exporter:
+    build:
+      context: ./gpu-exporter
+      dockerfile: Dockerfile
+    image: oracle-gpu-exporter:latest
+    container_name: oracle-gpu-exporter
+    profiles:
+      - gpu
+    runtime: nvidia
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+    security_opt:
+      - "no-new-privileges:true"
+    ports:
+      - "127.0.0.1:19400:9400"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget --spider -q http://localhost:9400/metrics || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              capabilities: [gpu]
+            - driver: nvidia
+              count: all
+              capabilities: [compute, utility]
+
+  # -----------------------------------------------------------------------
+  # PostgreSQL Exporter --- Database metrics (connections, queries, locks, etc.)
+  # -----------------------------------------------------------------------
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.15.0
+    container_name: oracle-postgres-exporter
+    environment:
+      DATA_SOURCE_NAME: "postgresql://oracle:${POSTGRES_PASSWORD:-oracle_secret}@postgres:5432/oracle?sslmode=disable"
+    ports:
+      - "127.0.0.1:19187:9187"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget --spider -q http://localhost:9187/metrics || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+
+  # -----------------------------------------------------------------------
+  # Alertmanager --- Alert routing and notification
+  # -----------------------------------------------------------------------
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: oracle-alertmanager
+    command:
+      - "--config.file=/etc/alertmanager/alertmanager.yml"
+      - "--storage.path=/alertmanager/data"
+      - "--web.listen-address=:9093"
+    volumes:
+      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager_data:/alertmanager
+    ports:
+      - "127.0.0.1:19093:9093"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget --spider -q http://localhost:9093/-/healthy || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+
+# -----------------------------------------------------------------------
+# Volumes
+# -----------------------------------------------------------------------
+volumes:
+  prometheus_data:
+    driver: local
+  grafana_data:
+    driver: local
+  loki_data:
+    driver: local
+  alertmanager_data:
+    driver: local
+  promtail_positions:
+    driver: local
+
+# -----------------------------------------------------------------------
+# Network -- Joins the existing ORACLE swarm network
+# -----------------------------------------------------------------------
+networks:
+  default:
+    name: oracle-swarm
+    external: true

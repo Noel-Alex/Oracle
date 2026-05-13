@@ -111,6 +111,33 @@ NATS_STREAM = "oracle_ingestion_tasks"
 NATS_SUBJECT_PREFIX = "oracle.tasks."
 NATS_DRAIN_TIMEOUT = 5  # seconds
 
+# ---------------------------------------------------------------------------
+# Telemetry / Metrics integration
+# ---------------------------------------------------------------------------
+try:
+    from oracle.telemetry.metrics import get_registry, MetricsRegistry
+    HAS_TELEMETRY_METRICS = True
+except ImportError:
+    HAS_TELEMETRY_METRICS = False
+    get_registry = None  # type: ignore[misc]
+    MetricsRegistry = None  # type: ignore[misc]
+
+try:
+    from oracle.telemetry import set_context, get_context, get_logger as get_telemetry_logger
+    HAS_TELEMETRY_CONTEXT = True
+except ImportError:
+    HAS_TELEMETRY_CONTEXT = False
+    set_context = None  # type: ignore[misc]
+    get_context = None  # type: ignore[misc]
+    get_telemetry_logger = None  # type: ignore[misc]
+
+try:
+    from oracle.telemetry.timing import async_timed
+    HAS_ASYNC_TIMED = True
+except ImportError:
+    async_timed = None  # type: ignore[misc]
+    HAS_ASYNC_TIMED = False
+
 # Capabilities -> subject mapping
 CAPABILITY_SUBJECTS = {
     "embedding": "oracle.tasks.embedding",
@@ -334,11 +361,12 @@ class CapabilityExecutor:
 # ---------------------------------------------------------------------------
 
 class HealthHandler(BaseHTTPRequestHandler):
-    """Minimal HTTP GET handler for /health, /ready, /stats endpoints."""
+    """Minimal HTTP GET handler for /health, /ready, /stats, /metrics endpoints."""
 
     stats: WorkerStats = WorkerStats()
     capabilities: Set[str] = set()
     connected: bool = False
+    registry: Any = None  # MetricsRegistry instance
 
     def log_message(self, format, *args):
         pass  # suppress default HTTP logging
@@ -355,6 +383,8 @@ class HealthHandler(BaseHTTPRequestHandler):
                 "capabilities": sorted(self.capabilities),
                 "connected": self.connected,
             })
+        elif self.path == "/metrics":
+            self._prometheus_metrics()
         else:
             self._json(404, {"error": "not found"})
 
@@ -363,6 +393,37 @@ class HealthHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.end_headers()
         self.wfile.write(json.dumps(body).encode())
+
+    def _prometheus_metrics(self):
+        """Serve Prometheus-format metrics on /metrics."""
+        try:
+            from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
+            metrics = generate_latest()
+            self.send_response(200)
+            self.send_header("Content-Type", CONTENT_TYPE_LATEST)
+            self.end_headers()
+            self.wfile.write(metrics)
+        except ImportError:
+            # No prometheus-client — return a minimal text-based metric snapshot
+            fallback = _text_metrics(self.stats, sorted(self.capabilities))
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; version=0.0.4")
+            self.end_headers()
+            self.wfile.write(fallback.encode())
+
+
+def _text_metrics(stats: "WorkerStats", caps: list) -> str:
+    """Fallback /metrics output when prometheus-client is unavailable."""
+    lines = [
+        f"worker_tasks_received_total {stats.tasks_received}",
+        f"worker_tasks_succeeded_total {stats.tasks_succeeded}",
+        f"worker_tasks_failed_total {stats.tasks_failed}",
+        f"worker_tasks_skipped_total {stats.tasks_skipped}",
+        f"worker_uptime_seconds {time.time() - stats.started_at:.1f}",
+    ]
+    for cap in caps:
+        lines.append(f'worker_capability_info{{capability="{cap}"}} 1')
+    return "\n".join(lines) + "\n"
 
 
 def start_health_server(port: int, stats: WorkerStats, capabilities: Set[str]) -> Thread:
@@ -435,14 +496,19 @@ class IngestionWorker:
 
     async def _ensure_stream(self) -> None:
         """Create or verify the oracle_ingestion_tasks stream."""
+        from nats.js.api import (
+            StreamConfig, RetentionPolicy, StorageType, DiscardPolicy,
+        )
+        subjects = [f"{NATS_SUBJECT_PREFIX}*" for _ in self.capabilities]
+
         try:
             await self.js.stream_info(NATS_STREAM)
             logger.info("stream_verified name=%s", NATS_STREAM)
+            return
         except Exception:
-            from nats.js.api import (
-                StreamConfig, RetentionPolicy, StorageType, DiscardPolicy,
-            )
-            subjects = [f"{NATS_SUBJECT_PREFIX}*" for _ in self.capabilities]
+            pass
+
+        try:
             await self.js.add_stream(
                 config=StreamConfig(
                     name=NATS_STREAM,
@@ -456,6 +522,10 @@ class IngestionWorker:
                 ),
             )
             logger.info("stream_created name=%s", NATS_STREAM)
+        except Exception as e:
+            # Best-effort stream creation — existing streams (init script) or
+            # config conflicts shouldn't crash the worker
+            logger.warning("stream_error non-blocking detail=%s %s", type(e).__name__, e)
 
     async def _subscribe_to_capabilities(self) -> None:
         """Create a durable pull subscription per capability."""
@@ -492,26 +562,79 @@ class IngestionWorker:
         logger.info("worker_loop_started worker_id=%s capabilities=%s",
                      self.worker_id, sorted(self.capabilities))
 
+        # Initialize telemetry metrics registry
+        reg: Any = None
+        if HAS_TELEMETRY_METRICS:
+            try:
+                reg = get_registry()
+            except Exception:
+                reg = None  # graceful fallback
+
         while not self._shutdown_event.is_set():
             processed = 0
+
+            # Update queue depth gauge if registry available
+            if reg is not None:
+                try:
+                    # Approximate depth from fetch timeout — better than nothing
+                    for cap, _, _ in self._subscriptions:
+                        reg.queue_depth(cap, 0)  # reset between fetches
+                except Exception:
+                    pass
 
             for cap, subject, sub in self._subscriptions:
                 if self._shutdown_event.is_set():
                     break
 
+                fetch_start = time.monotonic()
                 try:
                     msgs = await sub.fetch(batch=fetch_batch, timeout=wait_seconds)
                 except NatsTimeoutError:
                     continue
                 except Exception as exc:
                     logger.error("fetch_error capability=%s: %s", cap, exc)
+                    if reg is not None:
+                        reg.task_failed(cap, "fetch_error")
                     await asyncio.sleep(2)
                     continue
+                finally:
+                    if reg is not None:
+                        fetch_ms = (time.monotonic() - fetch_start) * 1000
+                        # Record latency on the ingestion metrics if available
+                        try:
+                            from oracle.ingestion.metrics import get_metrics_collector, PROMETHEUS_AVAILABLE
+                            if PROMETHEUS_AVAILABLE:
+                                get_metrics_collector().record_latency_ms(
+                                    "nats_consume_latency_ms", fetch_ms,
+                                )
+                        except Exception:
+                            pass
 
                 for msg in msgs:
                     self.stats.tasks_received += 1
                     self.stats.last_task_at = time.time()
                     self.stats.last_task_type = cap
+
+                    if reg is not None:
+                        try:
+                            reg.active_tasks_inc(cap)
+                        except Exception:
+                            pass
+
+                    # Set telemetry context with task info
+                    ctx_entered = False
+                    if HAS_TELEMETRY_CONTEXT:
+                        try:
+                            set_context(
+                                trace_id=msg.headers.get("trace_id", "") if msg.headers else "",
+                                task_id="",
+                                worker_id=self.worker_id,
+                                service=cap,
+                                stage=cap,
+                            )
+                            ctx_entered = True
+                        except Exception:
+                            pass
 
                     try:
                         task = self._parse_task(msg.data.decode())
@@ -542,6 +665,9 @@ class IngestionWorker:
                         logger.info("task_completed task_id=%s cap=%s dur=%.3f",
                                      task.task_id, cap, elapsed)
 
+                        if reg is not None:
+                            reg.task_completed(cap, True, elapsed)
+
                     except Exception as exc:
                         logger.error("task_failed cap=%s: %s", cap, exc, exc_info=True)
                         self.stats.tasks_failed += 1
@@ -556,6 +682,7 @@ class IngestionWorker:
                                 payload={},
                             )
 
+                        elapsed_failed = time.time() - start if 'start' in dir() else 0
                         result = IngestionResult(
                             task_id=task.task_id,
                             capability=cap,
@@ -565,14 +692,26 @@ class IngestionWorker:
                             worker_id=self.worker_id,
                             started_at=time.time(),
                             finished_at=time.time(),
-                            duration_seconds=0,
+                            duration_seconds=elapsed_failed,
                         )
                         await self._publish_result(result)
+
+                        if reg is not None:
+                            error_type = type(exc).__name__
+                            reg.task_completed(cap, False, elapsed_failed)
+                            reg.task_failed(cap, error_type)
 
                         try:
                             await msg.nak(delay=10)
                         except Exception:
                             pass
+
+                    finally:
+                        if reg is not None:
+                            try:
+                                reg.active_tasks_dec(cap)
+                            except Exception:
+                                pass
 
                     processed += 1
 

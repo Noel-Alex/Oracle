@@ -1,0 +1,106 @@
+# Prometheus Configuration for ORACLE Monitoring Stack
+# Scrapes all ORACLE services, infrastructure, and exporters.
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  scrape_timeout: 10s
+
+# Prometheus itself exposes its own metrics on /metrics
+
+scrape_configs:
+  # -----------------------------------------------------------------------
+  # Prometheus self-monitoring
+  # -----------------------------------------------------------------------
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]
+        labels:
+          instance: "prometheus"
+
+  # -----------------------------------------------------------------------
+  # Node Exporter — Hardware and OS metrics
+  # -----------------------------------------------------------------------
+  - job_name: "node-exporter"
+    static_configs:
+      - targets: ["node-exporter:9100"]
+        labels:
+          instance: "oracle-host"
+
+  # -----------------------------------------------------------------------
+  # cAdvisor — Container metrics (CPU, memory, network, filesystem per container)
+  # -----------------------------------------------------------------------
+  - job_name: "cadvisor"
+    static_configs:
+      - targets: ["cadvisor:8080"]
+        labels:
+          instance: "oracle-containers"
+
+  # -----------------------------------------------------------------------
+  # GPU Exporter — NVIDIA GPU metrics (if available)
+  # -----------------------------------------------------------------------
+  - job_name: "gpu-exporter"
+    static_configs:
+      - targets: ["gpu-exporter:9400"]
+        labels:
+          instance: "oracle-gpu"
+
+  # -----------------------------------------------------------------------
+  # ORACLE Infrastructure Services
+  # -----------------------------------------------------------------------
+  - job_name: "oracle-postgres"
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["oracle-postgres-exporter:9187"]
+        labels:
+          instance: "oracle-postgres"
+
+  # -----------------------------------------------------------------------
+  # NATS — Message bus metrics (HTTP monitoring endpoint)
+  # -----------------------------------------------------------------------
+  - job_name: "nats"
+    metrics_path: /varz  # NATS varz endpoint has metrics-like data
+    static_configs:
+      - targets: ["nats:8222"]
+        labels:
+          instance: "oracle-nats"
+
+  # -----------------------------------------------------------------------
+  # NATS Server (direct monitoring)
+  # -----------------------------------------------------------------------
+  - job_name: "nats-prom"
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["nats:8222"]
+        labels:
+          instance: "oracle-nats-prom"
+
+  # -----------------------------------------------------------------------
+  # LiteLLM Gateway — API proxy metrics
+  # -----------------------------------------------------------------------
+  - job_name: "litellm"
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["litellm:4000"]
+        labels:
+          instance: "oracle-litellm"
+
+  # -----------------------------------------------------------------------
+  # ORACLE Worker — Custom application metrics
+  # -----------------------------------------------------------------------
+  - job_name: "oracle-worker"
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["worker:8080"]
+        labels:
+          instance: "oracle-worker"
+
+  # -----------------------------------------------------------------------
+  # Grafana self-monitoring
+  # -----------------------------------------------------------------------
+  - job_name: "grafana"
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["grafana:3000"]
+        labels:
+          instance: "oracle-grafana"

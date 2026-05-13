@@ -33,11 +33,22 @@ else
 fi
 
 # ---- NATS connectivity check ---------------------------------------------
+# Support both plain and authenticated NATS URLs
 NATS_URL="${ORACLE_NATS_URL:-nats://nats:4222}"
-# Extract host from URL (strip nats:// prefix and / suffix)
-NATS_HOST=$(echo "$NATS_URL" | sed 's|nats://||;s|/.*||;s|:.*||')
-# Extract port
-NATS_PORT=$(echo "$NATS_URL" | sed 's|nats://||;s|[^:]*:||;s|/.*||')
+# Use explicit token if provided; fall back to compose default
+NATS_AUTH_TOKEN="${NATS_AUTH_TOKEN:-nats_auth_token}"
+
+# Inject auth token into URL if not already embedded in the URL
+# For NATS --auth=token, the token goes in the user part: nats://token@host:port
+if [ -n "$NATS_AUTH_TOKEN" ] && [[ "$NATS_URL" != *"@"* ]]; then
+    NATS_URL=$(echo "$NATS_URL" | sed "s|nats://|nats://${NATS_AUTH_TOKEN}@|")
+fi
+
+# Extract host and port from URL (handles nats://, nats://user:pass@, ports)
+NATS_HOSTPORT=$(echo "$NATS_URL" | sed 's|nats://||;s|[^/]*@||;s|/.*||')
+NATS_HOST=$(echo "$NATS_HOSTPORT" | cut -d: -f1)
+NATS_PORT=$(echo "$NATS_HOSTPORT" | cut -d: -f2)
+NATS_PORT="${NATS_PORT:-4222}"
 
 log "Waiting for NATS at ${NATS_HOST}:${NATS_PORT}..."
 max_retries=30
@@ -57,9 +68,11 @@ log "NATS is reachable at ${NATS_URL}"
 log "Worker ID:       ${ORACLE_WORKER_ID:-auto}"
 log "Capabilities:    ${ORACLE_CAPABILITIES:-all}"
 log "Health port:     ${ORACLE_HEALTH_PORT:-8080}"
-log "Qdrant URL:      ${ORACLE_QDRANT_URL:-http://qdrant:6333}"
-log "TEI URL:         ${ORACLE_TEI_URL:-http://tei-emb:80}"
-log "NATS URL:        ${NATS_URL}"
+log "NATS URL:        ${ORACLE_NATS_URL:-nats://nats:4222}"
+log "LiteLLM URL:     ${LITELLM_URL:-http://litellm:4000}"
+log "Neo4j URI:       ${NEO4J_URI:-bolt://neo4j:7687}"
+log "Qdrant URL:      ${QDRANT_URL:-http://qdrant:6333}"
+log "Postgres DSN:    ${POSTGRES_DSN:-postgresql://oracle:***@postgres:5432/oracle}"
 log "GPU available:   ${GPU_AVAILABLE}"
 
 # ---- Start worker --------------------------------------------------------
