@@ -2217,4 +2217,47 @@ The issue appears to be specific to how the complete E2E test is processing the 
 - docker-compose.yml: Increased WAL capacity from 32MB to 256MB
 - urgent_tasks.md: Updated with investigation findings
 
-Phase 9 — STATUS: BLOCKED - DATA LOSS ISSUE PERSISTS — 2026-05-13
+
+---
+
+## Phase 10 — Data Loss Resolution & NATS JetStream — 2026-05-13
+
+### Root Cause Found
+The 76% data loss (702/2948 vectors stored) was caused by **duplicate chunk IDs** in the chunking pipeline. When `_chunk_header_based` processed large document sections, it called `_chunk_sentence_based` for each section WITHOUT passing an offset. Each section independently started chunk numbering from `_chunk_0`, producing duplicate IDs that caused Qdrant upserts to silently overwrite previous vectors.
+
+### Planned Tasks
+- [x] Fix duplicate chunk_id generation in chunking.py (branch: `fix/alternative-qdrant-approach`)
+- [x] Verify all 2948 chunks have unique IDs (branch: `fix/alternative-qdrant-approach`)
+- [x] Run full E2E test confirming 2948/2948 vectors in Qdrant (branch: `fix/alternative-qdrant-approach`)
+- [x] Add NATS JetStream to docker-compose.yml and create integration module (branch: `fix/alternative-qdrant-approach`)
+- [x] Clean up dead test files and investigation artifacts (branch: `fix/alternative-qdrant-approach`)
+- [x] Merge to main (branch: `main`)
+
+### Deviations from Docs
+
+**Original investigation direction:** Phase 9 was blocked pursuing hypotheses about Qdrant WAL overflow, HTTP client issues, concurrent worker race conditions, dimension mismatches, and collection recreation timing.
+
+**Actual root cause:** Application bug in `oracle/ingestion/chunking.py`. The `_chunk_header_based` method calls `_chunk_sentence_based` for large document sections without passing a chunk index offset. Each section generates chunk IDs starting from `_chunk_0`, causing massive ID collisions. Qdrant upserts on duplicate IDs silently overwrite — data wasn't lost, it was overwritten.
+
+**New approach:** Added `start_index` parameter to `_chunk_sentence_based` to maintain global chunk ID uniqueness across all sub-sections of a document.
+
+### Test Results
+- E2E test: **2948/2948 vectors stored** (was 702/2948, 76% loss)
+- NATS JetStream: 2948/2948 messages at ~3300 msgs/sec
+- Unique chunk IDs: 2948 (was 702)
+
+### Files Modified
+- `oracle/ingestion/chunking.py` — Added start_index to prevent duplicate chunk IDs
+- `oracle/ingestion/embedding.py` — Replaced HTTP Qdrant writes with qdrant-client SDK
+- `docker-compose.yml` — Added NATS JetStream service
+- `.gitignore` — Added oracle_data/ entries
+- `oracle/ingestion/nats_bus.py` — Created (NATS JetStream integration)
+- `oracle/vector_store.py` — Created (Qdrant + ChromaDB abstraction)
+- `tests/test_nats_jetstream.py` — Created (NATS verification test)
+- Deleted 9 dead test files: test_e2e.py, test_e2e_comprehensive.py, test_e2e_corrected.py, test_e2e_modified.py, test_e2e_quick.py, test_e2e_real.py, test_full_e2e.py, test_full_pipeline.py, test_simplified_e2e.py
+
+### Status
+Phase 9 data loss issue: **RESOLVED** (76% -> 0%)
+Phase 1 (Ingestion Pipeline): **COMPLETE**
+
+Phase 10 — STATUS: COMPLETE — 2026-05-13
