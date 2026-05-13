@@ -1,26 +1,21 @@
 """
-ORACLE Ingestion Worker — NATS JetStream subscriber with capability-based routing.
+ORACLE Ingestion Worker -- NATS JetStream subscriber with capability-based routing.
 
-Runs as a long-lived process that:
-1. Connects to NATS JetStream
-2. Subscribes to capability streams (extraction, embedding, parsing)
-3. Executes ingestion tasks by dispatching to the appropriate oracle.ingestion module
-4. ACKs processed messages
-5. Publishes results to oracle.results.*
-6. Exposes an HTTP health check endpoint on port 8080
+Integrates with oracle.config for connection parameters, secrets, and worker identity.
+CLI args still work but defaults now come from the config system.
 
 Usage:
-    python -m oracle.worker                    # default capabilities
+    python -m oracle.worker                    # config-driven defaults
     python -m oracle.worker --capabilities parsing,embedding  # subset
-    python -m oracle.worker --nats-url nats://nats:4222
+    python -m oracle.worker --nats-url nats://nats:4222       # override
 
-Environment variables (override defaults):
-    ORACLE_NATS_URL        — NATS server URL (default: nats://localhost:4222)
-    ORACLE_WORKER_ID       — Unique worker identifier (default: hostname + PID)
-    ORACLE_CAPABILITIES    — Comma-separated capability list (default: all)
-    ORACLE_HEALTH_PORT     — Health check HTTP port (default: 8080)
-    ORACLE_QDRANT_URL      — Qdrant server URL (default: http://localhost:16333)
-    ORACLE_TEI_URL         — TEI embedding server URL (default: http://localhost:7997)
+Environment variables (override defaults and config):
+    ORACLE_NATS_URL        -- NATS server URL
+    ORACLE_WORKER_ID       -- Unique worker identifier
+    ORACLE_CAPABILITIES    -- Comma-separated capability list
+    ORACLE_HEALTH_PORT     -- Health check HTTP port
+    ORACLE_QDRANT_URL      -- Qdrant server URL
+    ORACLE_TEI_URL         -- TEI embedding server URL
 """
 
 import asyncio
@@ -40,6 +35,15 @@ from typing import Any, Callable, Dict, List, Optional, Set
 import nats
 from nats.errors import TimeoutError as NatsTimeoutError
 
+# Load config defaults first (also reads .env)
+try:
+    from oracle.config import get_config, reload_config, OracleConfig
+    _cfg = get_config()
+    HAS_CONFIG = True
+except Exception:
+    HAS_CONFIG = False
+    _cfg = None
+
 # ---------------------------------------------------------------------------
 # Logging
 # ---------------------------------------------------------------------------
@@ -52,17 +56,59 @@ logging.basicConfig(
 logger = logging.getLogger("oracle.worker")
 
 # ---------------------------------------------------------------------------
-# Constants / defaults
+# Defaults: config if available, fallback to env/inline values
 # ---------------------------------------------------------------------------
 
-DEFAULT_NATS_URL = os.getenv("ORACLE_NATS_URL", "nats://localhost:4222")
-DEFAULT_HEALTH_PORT = int(os.getenv("ORACLE_HEALTH_PORT", "8080"))
-DEFAULT_QDRANT_URL = os.getenv("ORACLE_QDRANT_URL", "http://localhost:16333")
-DEFAULT_TEI_URL = os.getenv("ORACLE_TEI_URL", "http://localhost:7997")
+def _cfg_val(*path, fallback):
+    """Walk nested dicts/dataclasses safely."""
+    obj = _cfg
+    for key in path:
+        if obj is None:
+            break
+        if hasattr(obj, key):
+            obj = getattr(obj, key)
+        elif isinstance(obj, dict):
+            obj = obj.get(key)
+        else:
+            obj = None
+    if obj is None:
+        return fallback
+    if hasattr(obj, "value"):
+        return obj.value
+    return obj
+
+
+if HAS_CONFIG:
+    DEFAULT_NATS_URL = _cfg_val("nats", "url", fallback="nats://localhost:4222")
+    DEFAULT_HEALTH_PORT = _cfg_val("worker", "health_port", fallback=8080)
+    DEFAULT_QDRANT_URL = _cfg_val("qdrant", "url", fallback="http://localhost:16333")
+    DEFAULT_TEI_URL = _cfg_val("embedding", "url", fallback="http://localhost:7997")
+    DEFAULT_CAPABILITIES = _cfg_val("worker", "capabilities",
+                                     fallback=["parsing", "embedding", "extraction"])
+    DEFAULT_WORKER_ID = _cfg_val("worker", "worker_id", fallback="")
+    DEFAULT_MAX_CONCURRENT = _cfg_val("worker", "max_concurrent_tasks", fallback=4)
+    DEFAULT_RESULT_PREFIX = _cfg_val("worker", "result_subject_prefix",
+                                      fallback="oracle.results.")
+    DEFAULT_QUEUES = _cfg_val("worker", "queues", fallback=["oracle.tasks.*"])
+else:
+    DEFAULT_NATS_URL = "nats://localhost:4222"
+    DEFAULT_HEALTH_PORT = 8080
+    DEFAULT_QDRANT_URL = "http://localhost:16333"
+    DEFAULT_TEI_URL = "http://localhost:7997"
+    DEFAULT_CAPABILITIES = ["parsing", "embedding", "extraction"]
+    DEFAULT_WORKER_ID = ""
+    DEFAULT_MAX_CONCURRENT = 4
+    DEFAULT_RESULT_PREFIX = "oracle.results."
+    DEFAULT_QUEUES = ["oracle.tasks.*"]
+
+# Override with OS env if explicitly set
+DEFAULT_NATS_URL = os.getenv("ORACLE_NATS_URL", DEFAULT_NATS_URL)
+DEFAULT_HEALTH_PORT = int(os.getenv("ORACLE_HEALTH_PORT", str(DEFAULT_HEALTH_PORT)))
+DEFAULT_QDRANT_URL = os.getenv("ORACLE_QDRANT_URL", DEFAULT_QDRANT_URL)
+DEFAULT_TEI_URL = os.getenv("ORACLE_TEI_URL", DEFAULT_TEI_URL)
 
 NATS_STREAM = "oracle_ingestion_tasks"
 NATS_SUBJECT_PREFIX = "oracle.tasks."
-NATS_RESULTS_SUBJECT = "oracle.results."
 NATS_DRAIN_TIMEOUT = 5  # seconds
 
 # Capabilities -> subject mapping
@@ -81,7 +127,6 @@ ALL_CAPABILITIES = set(CAPABILITY_SUBJECTS.keys())
 
 @dataclass
 class IngestionTask:
-    """Standard task envelope published to oracle.tasks.<capability>."""
     task_id: str
     capability: str          # "embedding" | "extraction" | "parsing"
     payload: Dict[str, Any]  # capability-specific arguments
@@ -92,7 +137,6 @@ class IngestionTask:
 
 @dataclass
 class IngestionResult:
-    """Standard result envelope published to oracle.results.<task_id>."""
     task_id: str
     capability: str
     success: bool
@@ -110,7 +154,6 @@ class IngestionResult:
 
 @dataclass
 class WorkerStats:
-    """Accumulated statistics for a worker instance."""
     started_at: float = field(default_factory=time.time)
     tasks_received: int = 0
     tasks_succeeded: int = 0
@@ -168,15 +211,6 @@ class CapabilityExecutor:
     # ----- embedding -------------------------------------------------------
 
     async def _exec_embedding(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        Execute embedding task.
-
-        Expected payload:
-            texts: [str, ...]
-            chunk_ids: [str, ...]    optional -- generated if missing
-            metadata: [dict, ...]    optional -- per-chunk metadata
-            collection: str          Qdrant collection name
-        """
         from oracle.ingestion.embedding import EmbeddingWorker
 
         texts: List[str] = payload.get("texts", [])
@@ -232,15 +266,6 @@ class CapabilityExecutor:
     # ----- entity extraction -----------------------------------------------
 
     async def _exec_extraction(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        Execute entity extraction task.
-
-        Expected payload:
-            texts: [str, ...]
-            chunk_ids: [str, ...]     optional
-            model: str                optional GLiNER model override
-            min_confidence: float     optional (default 0.5)
-        """
         from oracle.ingestion.entity_extraction import EntityExtractionWorker
 
         texts: List[str] = payload.get("texts", [])
@@ -274,13 +299,7 @@ class CapabilityExecutor:
     # ----- document parsing ------------------------------------------------
 
     async def _exec_parsing(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        Execute document parsing task.
-
-        Expected payload:
-            file_path: str    absolute path to document
-        """
-        from oracle.ingestion.parser_v2 import DocumentParser
+        from oracle.ingestion.parser import DocumentParser
 
         file_path: str = payload.get("file_path", "")
         if not file_path:
@@ -621,8 +640,13 @@ class IngestionWorker:
 # CLI entry point
 # ---------------------------------------------------------------------------
 
+NATS_RESULTS_SUBJECT = DEFAULT_RESULT_PREFIX
+
+
 def _parse_capabilities(raw: Optional[str]) -> Set[str]:
     if not raw:
+        if HAS_CONFIG and isinstance(DEFAULT_CAPABILITIES, list):
+            return set(DEFAULT_CAPABILITIES) & ALL_CAPABILITIES or ALL_CAPABILITIES
         return ALL_CAPABILITIES
     caps = {c.strip().lower() for c in raw.split(",") if c.strip()}
     invalid = caps - ALL_CAPABILITIES
@@ -639,12 +663,15 @@ async def main_async() -> None:
     ap = argparse.ArgumentParser(description="ORACLE Ingestion Worker")
     ap.add_argument("--nats-url", default=DEFAULT_NATS_URL)
     ap.add_argument("--capabilities", default=os.getenv("ORACLE_CAPABILITIES"))
-    ap.add_argument("--worker-id", default=None)
+    ap.add_argument("--worker-id", default=DEFAULT_WORKER_ID or None)
     ap.add_argument("--health-port", type=int, default=DEFAULT_HEALTH_PORT)
     ap.add_argument("--qdrant-url", default=DEFAULT_QDRANT_URL)
     ap.add_argument("--tei-url", default=DEFAULT_TEI_URL)
     ap.add_argument("--fetch-batch", type=int, default=5)
     ap.add_argument("--wait-seconds", type=int, default=30)
+
+    if HAS_CONFIG:
+        ap.add_argument("--config-path", help="Explicit config YAML path")
 
     args = ap.parse_args()
     capabilities = _parse_capabilities(args.capabilities)
@@ -652,11 +679,17 @@ async def main_async() -> None:
     worker = IngestionWorker(
         nats_url=args.nats_url,
         capabilities=capabilities,
-        worker_id=args.worker_id,
+        worker_id=args.worker_id or None,
         health_port=args.health_port,
         qdrant_url=args.qdrant_url,
         tei_url=args.tei_url,
     )
+
+    if HAS_CONFIG:
+        logger.info("config_loaded env=%s role=%s nats=%s",
+                     get_config().environment.value if _cfg else "n/a",
+                     get_config().worker.role if _cfg else "n/a",
+                     args.nats_url)
 
     start_health_server(args.health_port, worker.stats, capabilities)
 

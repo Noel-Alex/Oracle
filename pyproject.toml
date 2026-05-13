@@ -154,14 +154,12 @@ disallow_untyped_defs = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+pythonpath = ["."]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
 addopts = [
-    "--cov=oracle",
-    "--cov-report=term-missing",
-    "--cov-report=html",
     "-v",
 ]
 

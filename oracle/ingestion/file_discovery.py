@@ -29,7 +29,7 @@ import logging
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 
-from oracle.ingestion.parser_v2 import DocumentType
+from oracle.ingestion.parser import DocumentType
 
 logger = logging.getLogger(__name__)
 

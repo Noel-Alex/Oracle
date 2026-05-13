@@ -5,17 +5,19 @@
 #   postgres    — Checkpointing, investigation ledger, application data
 #   nats        — NATS JetStream message bus
 #   litellm     — Multi-model routing, failover, rate limiting
-#   neo4j       — Knowledge graph with Graph Data Science
+#   neo4j       — Knowledge graph with APOC
 #   qdrant      — Vector storage, semantic search
 #
 # Usage:
-#   docker compose up -d              # start all services
-#   docker compose logs -f postgres   # follow specific service logs
-#   docker compose down               # stop all
+#   docker compose --env-file .env up -d        # start all services
+#   docker compose logs -f postgres              # follow specific service logs
+#   docker compose down                           # stop all
 #
-# Note: Local inference services (tei-emb, gliner) are NOT managed here —
-# they are standalone GPU containers started separately to avoid GPU resource
-# contention with the shared infrastructure services.
+# Note: All ports bound to 127.0.0.1 for local-only access.
+# Profile-gated GPU inference services:
+#   tei-emb  — TEI (Text Embeddings Inference) on GPU:80 → host:7997
+#   gliner   — GLiNER2 entity extraction on GPU:8001 → host:8001
+# Start with: docker compose --profile gpu up -d tei-emb gliner
 
 services:
   # -----------------------------------------------------------------------
@@ -26,18 +28,18 @@ services:
     image: postgres:17-alpine
     container_name: oracle-postgres
     environment:
-      POSTGRES_USER: postgres
+      POSTGRES_USER: "oracle"
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-oracle_secret}"
-      POSTGRES_DB: oracle
+      POSTGRES_DB: "oracle"
       PGDATA: /var/lib/postgresql/data/pgdata
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./scripts/init-postgres.sql:/docker-entrypoint-initdb.d/01-oracle-schema.sql:ro
     ports:
-      - "15432:5432"
+      - "127.0.0.1:15432:5432"
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d oracle"]
+      test: ["CMD-SHELL", "pg_isready -U oracle -d oracle"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -58,11 +60,12 @@ services:
       - "--js"
       - "--store_dir=/data/nats"
       - "--http_port=8222"
+      - "--auth=${NATS_AUTH_TOKEN:-nats_auth_token}"
     volumes:
       - nats_data:/data
     ports:
-      - "4222:4222"   # Client connections
-      - "8222:8222"   # HTTP monitoring
+      - "127.0.0.1:4222:4222"   # Client connections
+      - "127.0.0.1:8222:8222"   # HTTP monitoring
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "wget --spider -q http://localhost:8222/healthz || exit 1"]
@@ -77,15 +80,18 @@ services:
 
   # -----------------------------------------------------------------------
   # NATS Streams Initializer — runs once to create JetStream definitions
+  # Installs nats-py dependency then creates streams
   # -----------------------------------------------------------------------
   nats-init:
     image: python:3.12-slim
     container_name: oracle-nats-init
-    command: ["python", "/app/init-nats-streams.py", "--url", "nats://oracle-nats:4222"]
+    command: ["python", "/app/init-nats-streams.py", "--url", "nats://nats:4222", "--auth", "${NATS_AUTH_TOKEN:-nats_auth_token}"]
     working_dir: /app
     volumes:
       - ./scripts/init-nats-streams.py:/app/init-nats-streams.py:ro
     restart: "no"
+    profiles:
+      - manual-start
     depends_on:
       nats:
         condition: service_healthy
@@ -96,6 +102,7 @@ services:
 
   # -----------------------------------------------------------------------
   # LiteLLM Gateway — Multi-model proxy
+  # Provider stack from D018: Groq, Gemini, OpenRouter, local Ollama
   # -----------------------------------------------------------------------
   litellm:
     image: ghcr.io/berriai/litellm:main-stable
@@ -110,16 +117,20 @@ services:
       GROQ_API_KEY: "${GROQ_API_KEY:-}"
       GOOGLE_API_KEY: "${GOOGLE_API_KEY:-}"
       OPENROUTER_API_KEY: "${OPENROUTER_API_KEY:-}"
-      LITELLM_LOG: ERROR
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"              # For Ollama / local providers
+      OPENAI_API_BASE: "${OLLAMA_API_BASE:-}"            # e.g. http://host.docker.internal:11434/v1
+      LITELLM_MASTER_KEY: "${LITELLM_MASTER_KEY:-}"
+      LITELLM_LOG: "${LITELLM_LOG:-ERROR}"
+      DATABASE_URL: "${LITELLM_DATABASE_URL:-}"          # Optional LiteLLM internal DB
     ports:
-      - "4000:4000"
+      - "127.0.0.1:4000:4000"
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:4000/health || exit 1"]
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:4000/health/liveliness')\" 2>/dev/null || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 5
-      start_period: 60s
+      start_period: 90s
     deploy:
       resources:
         limits:
@@ -127,7 +138,7 @@ services:
 
   # -----------------------------------------------------------------------
   # Neo4j — Knowledge graph
-  # Community edition; GDS plugin requires Enterprise (added later when license available)
+  # Community edition (GDS plugin requires Enterprise — planned for later)
   # -----------------------------------------------------------------------
   neo4j:
     image: neo4j:5.23.0-community
@@ -142,8 +153,8 @@ services:
       - neo4j_data:/data
       - neo4j_logs:/logs
     ports:
-      - "17474:7474"   # HTTP Browser
-      - "17687:7687"   # Bolt protocol
+      - "127.0.0.1:17474:7474"   # HTTP Browser
+      - "127.0.0.1:17687:7687"   # Bolt protocol
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "wget --spider -q http://localhost:7474 || exit 1"]
@@ -158,58 +169,106 @@ services:
   qdrant:
     image: qdrant/qdrant:v1.13.2
     container_name: oracle-qdrant
+    environment:
+      QDRANT__SERVICE__GRPC_PORT: 6334
+      QDRANT__SERVICE__HTTP_PORT: 6333
+      QDRANT__API_KEY: "${QDRANT_API_KEY:-}"
     volumes:
       - qdrant_storage:/qdrant/storage
     ports:
-      - "16333:6333"   # HTTP
-      - "16334:6334"   # gRPC
+      - "127.0.0.1:16333:6333"   # HTTP
+      - "127.0.0.1:16334:6334"   # gRPC
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "wget --spider -q http://localhost:6333/healthz || exit 1"]
+      test: ["CMD-SHELL", "sh -c 'echo > /dev/tcp/localhost/6333' 2>/dev/null || exit 1"]
       interval: 30s
       timeout: 10s
-      retries: 3
-      start_period: 15s
+      retries: 5
+      start_period: 30s
     deploy:
       resources:
         limits:
           memory: 4g
 
   # -----------------------------------------------------------------------
-  # Ingestion Worker — NATS JetStream subscriber (capability-based routing)
-  # Connects to the shared NATS bus and processes embedding/extraction/parsing
-  # tasks.  Multiple replicas can be scaled with: docker compose up --scale worker=3
+  # TEI (Text Embeddings Inference) — GPU-accelerated embeddings
+  # Uses HuggingFace TEI with CUDA for high-throughput embedding generation.
+  # Only starts with --profile gpu to avoid GPU contention with GLiNER.
   # -----------------------------------------------------------------------
-  worker:
-    build:
-      context: .
-      dockerfile: Dockerfile.worker
-    container_name: oracle-worker
-    environment:
-      ORACLE_NATS_URL: "nats://oracle-nats:4222"
-      ORACLE_CAPABILITIES: "${ORACLE_CAPABILITIES:-extraction,embedding,parsing}"
-      ORACLE_QDRANT_URL: "http://oracle-qdrant:6333"
-      ORACLE_TEI_URL: "${ORACLE_TEI_URL:-http://host.docker.internal:7997}"
-      ORACLE_WORKER_ID: "worker-${HOSTNAME:-${HOSTNAME:-1}}"
-      ORACLE_HEALTH_PORT: "8080"
-    ports:
-      - "18080:8080"   # Health check (one worker only; scale with different port mapping)
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "curl", "-sf", "http://localhost:8080/health"]
-      interval: 15s
-      timeout: 5s
-      retries: 3
-      start_period: 30s
-    depends_on:
-      nats:
-        condition: service_healthy
-      qdrant:
-        condition: service_healthy
+  tei-emb:
+    image: ghcr.io/huggingface/text-embeddings-inference:cuda-1.9
+    container_name: oracle-tei-emb
+    profiles:
+      - gpu
     deploy:
       resources:
-        limits:
-          memory: 2g
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    environment:
+      HUGGINGFACE_HUB_CACHE: /data
+      NVIDIA_VISIBLE_DEVICES: all
+    volumes:
+      - tei_data:/data
+    ports:
+      - "127.0.0.1:7997:80"
+    command:
+      - --model-id
+      - ${TEI_MODEL:-jinaai/jina-embeddings-v5-text-small-retrieval}
+      - --dtype
+      - float16
+      - --max-client-batch-size
+      - "128"
+      - --max-concurrent-requests
+      - "32"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:80/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+  # -----------------------------------------------------------------------
+  # GLiNER2 — GPU-accelerated entity extraction
+  # Built from docker/gliner/Dockerfile, serves REST API on port 8001.
+  # Only starts with --profile gpu to avoid GPU contention with TEI.
+  # -----------------------------------------------------------------------
+  gliner:
+    build:
+      context: ./docker/gliner
+      dockerfile: Dockerfile
+    image: oracle-gliner:latest
+    container_name: oracle-gliner
+    profiles:
+      - gpu
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    environment:
+      GLINER_MODEL: ${GLINER_MODEL:-urchade/gliner_multi-v2.1}
+      GLINER_HOST: 0.0.0.0
+      GLINER_PORT: 8001
+      NVIDIA_VISIBLE_DEVICES: all
+      HF_HOME: /cache
+    volumes:
+      - gliner_cache:/cache
+      - gliner_data:/data
+    ports:
+      - "127.0.0.1:8001:8001"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
 
 networks:
   default:
@@ -222,3 +281,6 @@ volumes:
   neo4j_data:
   neo4j_logs:
   qdrant_storage:
+  tei_data:
+  gliner_cache:
+  gliner_data:

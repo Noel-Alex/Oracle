@@ -47,7 +47,7 @@ def _make_response_ctx(status: int, body: dict):
     resp = AsyncMock()
     resp.status = status
     resp.json = AsyncMock(return_value=body)
-    resp.text = AsyncMock(json.dumps(body))
+    resp.text = AsyncMock(return_value=json.dumps(body))
     resp.__aenter__ = AsyncMock(return_value=resp)
     resp.__aexit__ = AsyncMock(return_value=None)
     return resp
@@ -143,9 +143,9 @@ class TestHealthCheck:
 
     @pytest.mark.asyncio
     async def test_health_check_success(self, client):
-        ctx = _make_response_ctx(200, {"status": "ok"})
-        session = AsyncMock()
-        session.get.return_value = ctx
+        mock_resp = _make_response_ctx(200, {"status": "ok"})
+        session = MagicMock()
+        session.get.return_value = mock_resp
 
         with patch.object(client, "_get_session", return_value=session):
             ok = await client.health_check()
@@ -153,9 +153,9 @@ class TestHealthCheck:
 
     @pytest.mark.asyncio
     async def test_health_check_failure(self, client):
-        ctx = _make_response_ctx(503, {})
-        session = AsyncMock()
-        session.get.return_value = ctx
+        mock_resp = _make_response_ctx(503, {})
+        session = MagicMock()
+        session.get.return_value = mock_resp
 
         with patch.object(client, "_get_session", return_value=session):
             ok = await client.health_check()
@@ -163,7 +163,7 @@ class TestHealthCheck:
 
     @pytest.mark.asyncio
     async def test_health_check_exception(self, client):
-        session = AsyncMock()
+        session = MagicMock()
         session.get.side_effect = Exception("connection refused")
 
         with patch.object(client, "_get_session", return_value=session):
@@ -179,9 +179,9 @@ class TestChatCompletion:
 
     @pytest.mark.asyncio
     async def test_successful_call(self, client):
-        ctx = _make_response_ctx(200, _success_body("42", "oracle-reasoning"))
-        session = AsyncMock()
-        session.post.return_value = ctx
+        mock_resp = _make_response_ctx(200, _success_body("42", "oracle-reasoning"))
+        session = MagicMock()
+        session.post.return_value = mock_resp
 
         with patch.object(client, "_get_session", return_value=session):
             result = await client.chat(
@@ -199,9 +199,9 @@ class TestChatCompletion:
     @pytest.mark.asyncio
     async def test_passthrough_model(self, client):
         """Model not in aliases passes through as-is."""
-        ctx = _make_response_ctx(200, _success_body("ok", "gpt-4o"))
-        session = AsyncMock()
-        session.post.return_value = ctx
+        mock_resp = _make_response_ctx(200, _success_body("ok", "gpt-4o"))
+        session = MagicMock()
+        session.post.return_value = mock_resp
 
         with patch.object(client, "_get_session", return_value=session):
             await client.chat(
@@ -214,9 +214,9 @@ class TestChatCompletion:
 
     @pytest.mark.asyncio
     async def test_provider_error_raises(self, client):
-        ctx = _make_response_ctx(500, _error_body("internal error"))
-        session = AsyncMock()
-        session.post.return_value = ctx
+        mock_resp = _make_response_ctx(500, _error_body("internal error"))
+        session = MagicMock()
+        session.post.return_value = mock_resp
 
         with patch.object(client, "_get_session", return_value=session):
             with pytest.raises(LLMClientError) as exc_info:
@@ -302,9 +302,9 @@ class TestConvenienceMethods:
 
     @pytest.mark.asyncio
     async def test_reasoning(self, client):
-        ctx = _make_response_ctx(200, _success_body("thoughtful answer"))
-        session = AsyncMock()
-        session.post.return_value = ctx
+        mock_resp = _make_response_ctx(200, _success_body("thoughtful answer"))
+        session = MagicMock()
+        session.post.return_value = mock_resp
 
         with patch.object(client, "_get_session", return_value=session):
             result = await client.reasoning("Explain gravity", system="You are a physics teacher")
@@ -317,9 +317,9 @@ class TestConvenienceMethods:
 
     @pytest.mark.asyncio
     async def test_fast_completion(self, client):
-        ctx = _make_response_ctx(200, _success_body("quick answer", "fast"))
-        session = AsyncMock()
-        session.post.return_value = ctx
+        mock_resp = _make_response_ctx(200, _success_body("quick answer", "fast"))
+        session = MagicMock()
+        session.post.return_value = mock_resp
 
         with patch.object(client, "_get_session", return_value=session):
             result = await client.fast_completion("summarize this", system="brief")
@@ -337,9 +337,9 @@ class TestStreaming:
 
     @pytest.mark.asyncio
     async def test_stream_error_on_429(self, client):
-        ctx = _make_response_ctx(429, _error_body("rate limit"))
-        session = AsyncMock()
-        session.post.return_value = ctx
+        mock_resp = _make_response_ctx(429, _error_body("rate limit"))
+        session = MagicMock()
+        session.post.return_value = mock_resp
 
         with patch.object(client, "_get_session", return_value=session):
             with pytest.raises(LLMRateLimitError):
@@ -351,9 +351,9 @@ class TestStreaming:
 
     @pytest.mark.asyncio
     async def test_stream_error_on_500(self, client):
-        ctx = _make_response_ctx(500, _error_body("internal error"))
-        session = AsyncMock()
-        session.post.return_value = ctx
+        mock_resp = _make_response_ctx(500, _error_body("internal error"))
+        session = MagicMock()
+        session.post.return_value = mock_resp
 
         with patch.object(client, "_get_session", return_value=session):
             with pytest.raises(LLMProviderError):

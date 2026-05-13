@@ -1,0 +1,290 @@
+{
+  "metadata": {
+    "timestamp": "20260513_143158",
+    "total_duration_seconds": 595.98,
+    "system": {
+      "hostname": "fedora",
+      "cpu_model": "",
+      "cpu_count": 32,
+      "python_version": "3.12.13",
+      "platform": "Linux-7.0.4-100.fc43.x86_64-x86_64-with-glibc2.42",
+      "gpu_model": "N/A"
+    },
+    "benchmarks_run": 9,
+    "benchmarks_passed": 7,
+    "benchmarks_failed": 0,
+    "benchmarks_skipped": 2
+  },
+  "benchmarks": {
+    "parser": {
+      "status": "passed",
+      "duration_seconds": 0.001,
+      "metrics": {
+        "total_docs": 10,
+        "total_bytes": 29551,
+        "docs_per_sec": 7602.508609751677,
+        "bytes_per_sec": 22466173.19267718,
+        "peak_cpu_percent": 18.2,
+        "peak_ram_used_mb": 15931.8359375,
+        "peak_gpu_utilization": 0.0,
+        "peak_gpu_memory_used_mb": 0.0,
+        "disk_read_delta_mb": 7.65234375,
+        "disk_write_delta_mb": 551.32421875
+      },
+      "error": null,
+      "thresholds_met": {
+        "min_docs_per_sec": true
+      }
+    },
+    "chunking": {
+      "status": "passed",
+      "duration_seconds": 0.006,
+      "metrics": {
+        "total_chars": 117000,
+        "total_chunks": 3,
+        "chars_per_sec": 20168238.04044057,
+        "chunks_per_sec": 517.1343087292454,
+        "per_size_chunks": {
+          "small": 1,
+          "medium": 1,
+          "large": 1
+        },
+        "peak_cpu_percent": 17.8,
+        "peak_ram_used_mb": 15963.44140625,
+        "peak_gpu_utilization": 0.0,
+        "peak_gpu_memory_used_mb": 0.0,
+        "disk_read_delta_mb": 4.7734375,
+        "disk_write_delta_mb": 65.9140625
+      },
+      "error": null,
+      "thresholds_met": {
+        "min_chars_per_sec": true,
+        "min_chunks_per_sec": true
+      }
+    },
+    "embedding": {
+      "status": "skipped",
+      "duration_seconds": 0.0,
+      "metrics": {
+        "service_unavailable": true
+      },
+      "error": "Service not available (timeout=3.0s)",
+      "thresholds_met": {}
+    },
+    "entity_extraction": {
+      "status": "skipped",
+      "duration_seconds": 0.0,
+      "metrics": {
+        "service_unavailable": true
+      },
+      "error": "Service not available (timeout=3.0s)",
+      "thresholds_met": {}
+    },
+    "nats": {
+      "status": "passed",
+      "duration_seconds": 0.011,
+      "metrics": {
+        "publish_count": 500,
+        "consume_count": 500,
+        "publish_latency_ms": 0.00144195556640625,
+        "consume_latency_ms": 0.020920276641845703,
+        "messages_per_sec": 693502.6455026455,
+        "peak_cpu_percent": 17.5,
+        "peak_ram_used_mb": 15994.28515625,
+        "peak_gpu_utilization": 0.0,
+        "peak_gpu_memory_used_mb": 0.0,
+        "disk_read_delta_mb": 2.62109375,
+        "disk_write_delta_mb": 20.9453125
+      },
+      "error": null,
+      "thresholds_met": {
+        "max_publish_latency_ms": true,
+        "min_messages_per_sec": true
+      }
+    },
+    "postgresql": {
+      "status": "passed",
+      "duration_seconds": 0.122,
+      "metrics": {
+        "write_throughput_per_sec": 13439.31917511503,
+        "read_latency_ms": 1.135110855102539,
+        "checkpoint_latency_ms": 83.46033096313477,
+        "num_writes": 500,
+        "rows_read": 50,
+        "peak_cpu_percent": 18.5,
+        "peak_ram_used_mb": 16020.01171875,
+        "peak_gpu_utilization": 0.0,
+        "peak_gpu_memory_used_mb": 0.0,
+        "disk_read_delta_mb": 111.125,
+        "disk_write_delta_mb": 139.24609375
+      },
+      "error": null,
+      "thresholds_met": {
+        "max_checkpoint_latency_ms": true
+      }
+    },
+    "neo4j": {
+      "status": "passed",
+      "duration_seconds": 0.422,
+      "metrics": {
+        "write_throughput_per_sec": 239.293285896526,
+        "query_latency_ms": 3.776073455810547,
+        "num_writes": 100,
+        "peak_cpu_percent": 19.3,
+        "peak_ram_used_mb": 16170.6171875,
+        "peak_gpu_utilization": 0.0,
+        "peak_gpu_memory_used_mb": 0.0,
+        "disk_read_delta_mb": 137.8359375,
+        "disk_write_delta_mb": 295.0625
+      },
+      "error": null,
+      "thresholds_met": {
+        "max_query_latency_ms": true
+      }
+    },
+    "qdrant_write": {
+      "status": "passed",
+      "duration_seconds": 0.044,
+      "metrics": {
+        "total_vectors": 500,
+        "vectors_per_sec": 11244.360801471259,
+        "write_latency_ms": 44.46673393249512,
+        "peak_cpu_percent": 21.2,
+        "peak_ram_used_mb": 16249.49609375,
+        "peak_gpu_utilization": 0.0,
+        "peak_gpu_memory_used_mb": 0.0,
+        "disk_read_delta_mb": 101.23828125,
+        "disk_write_delta_mb": 105.38671875
+      },
+      "error": null,
+      "thresholds_met": {}
+    },
+    "e2e_ingestion": {
+      "status": "passed",
+      "duration_seconds": 589.761,
+      "metrics": {
+        "total_files": 10,
+        "files_parsed": 10,
+        "chunks_created": 10,
+        "chunks_embedded": 10,
+        "entities_extracted": 0,
+        "vectors_stored": 10,
+        "files_per_sec": 0.016956013445019586,
+        "chunks_per_sec": 0.016956013445019586,
+        "stage_times": {
+          "discovery": 0.0014157295227050781,
+          "parsing": 0.0009891986846923828,
+          "chunking": 0.0018198490142822266,
+          "embedding": 0.026082992553710938,
+          "entity_extraction": 589.6557545661926,
+          "vector_storage": 0.00026535987854003906
+        },
+        "peak_cpu_percent": 7.5,
+        "peak_ram_used_mb": 15972.08984375,
+        "peak_gpu_utilization": 0.0,
+        "peak_gpu_memory_used_mb": 0.0,
+        "disk_read_delta_mb": 22063.42578125,
+        "disk_write_delta_mb": 65326.80859375
+      },
+      "error": null,
+      "thresholds_met": {}
+    }
+  },
+  "resource_usage": {
+    "parser": {
+      "peak_cpu_percent": 18.2,
+      "peak_ram_used_mb": 15931.8359375,
+      "peak_gpu_utilization": 0.0,
+      "peak_gpu_memory_used_mb": 0.0,
+      "disk_read_delta_mb": 7.65234375,
+      "disk_write_delta_mb": 551.32421875
+    },
+    "chunking": {
+      "peak_cpu_percent": 17.8,
+      "peak_ram_used_mb": 15963.44140625,
+      "peak_gpu_utilization": 0.0,
+      "peak_gpu_memory_used_mb": 0.0,
+      "disk_read_delta_mb": 4.7734375,
+      "disk_write_delta_mb": 65.9140625
+    },
+    "nats": {
+      "peak_cpu_percent": 17.5,
+      "peak_ram_used_mb": 15994.28515625,
+      "peak_gpu_utilization": 0.0,
+      "peak_gpu_memory_used_mb": 0.0,
+      "disk_read_delta_mb": 2.62109375,
+      "disk_write_delta_mb": 20.9453125
+    },
+    "postgresql": {
+      "peak_cpu_percent": 18.5,
+      "peak_ram_used_mb": 16020.01171875,
+      "peak_gpu_utilization": 0.0,
+      "peak_gpu_memory_used_mb": 0.0,
+      "disk_read_delta_mb": 111.125,
+      "disk_write_delta_mb": 139.24609375
+    },
+    "neo4j": {
+      "peak_cpu_percent": 19.3,
+      "peak_ram_used_mb": 16170.6171875,
+      "peak_gpu_utilization": 0.0,
+      "peak_gpu_memory_used_mb": 0.0,
+      "disk_read_delta_mb": 137.8359375,
+      "disk_write_delta_mb": 295.0625
+    },
+    "qdrant_write": {
+      "peak_cpu_percent": 21.2,
+      "peak_ram_used_mb": 16249.49609375,
+      "peak_gpu_utilization": 0.0,
+      "peak_gpu_memory_used_mb": 0.0,
+      "disk_read_delta_mb": 101.23828125,
+      "disk_write_delta_mb": 105.38671875
+    },
+    "e2e_ingestion": {
+      "peak_cpu_percent": 7.5,
+      "peak_ram_used_mb": 15972.08984375,
+      "peak_gpu_utilization": 0.0,
+      "peak_gpu_memory_used_mb": 0.0,
+      "disk_read_delta_mb": 22063.42578125,
+      "disk_write_delta_mb": 65326.80859375
+    }
+  },
+  "thresholds": {
+    "parser": {
+      "min_docs_per_sec": 10,
+      "description": "Parser: 10+ docs/sec for text, 5+ for PDF/DOCX"
+    },
+    "chunking": {
+      "min_chars_per_sec": 1000000,
+      "min_chunks_per_sec": 500,
+      "description": "Chunking: 1M+ chars/sec, 500+ chunks/sec"
+    },
+    "embedding": {
+      "min_chunks_per_sec": 100,
+      "max_batch_latency_ms": 5000,
+      "description": "Embedding: 100+ chunks/sec, batch < 5s"
+    },
+    "entity_extraction": {
+      "min_chunks_per_sec": 50,
+      "min_entities_per_sec": 200,
+      "description": "Entity extraction: 50+ chunks/sec, 200+ entities/sec"
+    },
+    "nats": {
+      "max_publish_latency_ms": 10,
+      "min_messages_per_sec": 1000,
+      "description": "NATS: <10ms publish latency, 1000+ msgs/sec"
+    },
+    "postgresql": {
+      "max_checkpoint_latency_ms": 1000,
+      "description": "PostgreSQL checkpoint < 1s"
+    },
+    "neo4j": {
+      "min_writes_per_sec": 100,
+      "max_query_latency_ms": 500,
+      "description": "Neo4j: 100+ writes/sec, query < 500ms"
+    },
+    "qdrant_write": {
+      "min_writes_per_sec": 500,
+      "description": "Qdrant: 500+ vectors/sec"
+    }
+  }
+}

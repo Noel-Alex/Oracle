@@ -32,14 +32,14 @@ from oracle.ingestion.metrics import (
     ingestion_queue_size,
 )
 
-from oracle.ingestion.file_discovery_v2 import (
+from oracle.ingestion.file_discovery import (
     FileDiscoveryWorker,
     FileFilter,
     DiscoveredFile,
     DiscoveryProgress,
     DiscoveryStats,
 )
-from oracle.ingestion.parser_v2 import (
+from oracle.ingestion.parser import (
     DocumentParser,
     ParsedDocument,
     ParserProgress,
@@ -64,6 +64,7 @@ from oracle.ingestion.entity_extraction import (
     EntityExtractionResult,
     EntityExtractionProgress,
     EntityExtractionStats,
+    AsyncEntityExtractionPool,
 )
 from oracle.ingestion.vector_store import (
     VectorStoreWorker,
@@ -131,6 +132,7 @@ class IngestionConfig:
     max_workers: int = 4
     enable_progress: bool = True
     enable_monitoring: bool = True
+    enable_entity_extraction: bool = True  # Skip when GPU service unavailable
 
 
 @dataclass
@@ -418,8 +420,11 @@ class IngestionCoordinator:
             # Stage 4: Embedding Generation
             await self._run_embedding()
             
-            # Stage 5: Entity Extraction
-            await self._run_entity_extraction()
+            # Stage 5: Entity Extraction (skip if disabled — e.g. no GPU service)
+            if self.config.enable_entity_extraction:
+                await self._run_entity_extraction()
+            else:
+                logger.info("entity_extraction_stage_skipped", reason="disabled")
             
             # Stage 6: Vector Storage
             await self._run_vector_storage()

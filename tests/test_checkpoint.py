@@ -27,8 +27,8 @@ import pytest
 @pytest.fixture
 def dsn() -> str:
     """DSN for the docker-compose PostgreSQL container."""
-    user = os.environ.get("POSTGRES_USER", "oracle")
-    password = os.environ.get("POSTGRES_PASSWORD", "change_me_to_a_strong_password")
+    user = os.environ.get("POSTGRES_USER", "postgres")
+    password = os.environ.get("POSTGRES_PASSWORD", "oracle_secret")
     dbname = os.environ.get("POSTGRES_DB", "oracle")
     host = os.environ.get("POSTGRES_HOST", "localhost")
     port = os.environ.get("POSTGRES_PORT", "15432")
@@ -155,6 +155,7 @@ async def test_connection_failure_clear_error():
     """Connecting to a bad DSN raises a descriptive error."""
     from oracle.checkpointer import CheckpointerPool
     import psycopg
+    import psycopg_pool
 
     bad_dsn = "postgresql://nobody:wrong@localhost:5432/nope"
     with pytest.raises(
@@ -204,6 +205,10 @@ def test_dsn_from_env():
 
     dsn = dsn_from_env()
     assert "testuser:testpass@db.example.com:5433/testdb" in dsn
+
+    # Masked version for logging
+    masked = dsn_from_env(mask_password=True)
+    assert "testuser:***@db.example.com:5433/testdb" in masked
 
     # Clean up
     for var in [

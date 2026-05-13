@@ -1,0 +1,297 @@
+"""
+ORACLE Ingestion Pipeline — Canonical Modules
+
+Public API for the ingestion pipeline. All internal worker classes and
+implementation details are behind these imports.
+
+Shared data types live in the modules where they are defined, and are
+re-exported here for convenience.
+
+Canonical file map:
+  parser.py          — DocumentParser, ParsedDocument, DocumentType
+  chunking.py        — SemanticChunker, TextChunk, ChunkingStrategy
+  entity_extraction.py — EntityExtractionWorker, Entity
+  embedding.py       — EmbeddingWorker, AsyncEmbeddingPool
+  file_discovery.py  — FileDiscoveryWorker
+  coordinator.py     — IngestionCoordinator, IngestionConfig, IngestionProgress, IngestionStats
+  vector_store.py    — VectorStoreWorker, VectorPoint
+  nats_bus.py        — OracleNATSBus, NatsConfig, TaskMessage, ResultMessage
+  cache_manager.py   — CacheManager, LRUCache
+  metrics.py         — ContractMetricsCollector, MetricRecord, setup_structured_logging
+  performance_profiler.py — PerformanceProfiler
+  sequence_packing.py — SequencePacker, DynamicBatchSizer
+  ledger.py          — IngestionLedger, LedgerEntry, StageRecord, FailedEntry
+"""
+
+# --- Canonical modules (renamed from _v2) ---
+from oracle.ingestion.parser import (
+    DocumentParser,
+    ParsedDocument,
+    DocumentMetadata,
+    DocumentType,
+    ParserError,
+    ParserCancelledError,
+    ParserTimeoutError,
+    ParserLimitExceededError,
+    ParserProgress,
+    ParserStats,
+    AsyncParserPool,
+)
+
+from oracle.ingestion.chunking import (
+    SemanticChunker,
+    TextChunk,
+    ChunkMetadata,
+    ChunkingStrategy,
+    ChunkingError,
+    ChunkingCancelledError,
+    ChunkingTimeoutError,
+    ChunkingLimitExceededError,
+    ChunkingProgress,
+    ChunkingStats,
+    AsyncChunkingPool,
+)
+
+from oracle.ingestion.entity_extraction import (
+    EntityExtractionWorker,
+    Entity,
+    EntityExtractionResult,
+    EntityType,
+    EntityExtractionError,
+    EntityExtractionCancelledError,
+    EntityExtractionTimeoutError,
+    EntityExtractionProgress,
+    EntityExtractionStats,
+    AsyncEntityExtractionPool,
+)
+
+from oracle.ingestion.embedding import (
+    EmbeddingWorker,
+    EmbeddingResult,
+    EmbeddingError,
+    EmbeddingCancelledError,
+    EmbeddingTimeoutError,
+    EmbeddingLimitExceededError,
+    QdrantError,
+    EmbeddingProgress,
+    EmbeddingStats,
+    AsyncEmbeddingPool,
+)
+
+from oracle.ingestion.file_discovery import (
+    FileDiscoveryWorker,
+    DiscoveredFile,
+    FileFilter,
+    DiscoveryError,
+    DiscoveryCancelledError,
+    DiscoveryLimitExceededError,
+    DiscoveryStats,
+    DiscoveryProgress,
+)
+
+from oracle.ingestion.coordinator import (
+    IngestionCoordinator,
+    IngestionConfig,
+    IngestionProgress,
+    IngestionStats,
+    IngestionStage,
+)
+
+from oracle.ingestion.vector_store import (
+    VectorStoreWorker,
+    VectorPoint,
+    VectorStoreResult,
+    VectorStoreError,
+    VectorStoreCancelledError,
+    VectorStoreTimeoutError,
+    QdrantConnectionError,
+    CollectionNotFoundError,
+    VectorStoreProgress,
+    VectorStoreStats,
+    AsyncVectorStorePool,
+)
+
+# --- Shared library modules ---
+from oracle.ingestion.nats_bus import (
+    OracleNATSBus,
+    NatsConfig,
+    TaskMessage,
+    ResultMessage,
+    AgentMessage,
+    EmbeddingPoint,
+    load_nats_config,
+)
+
+from oracle.ingestion.cache_manager import (
+    CacheManager,
+    CacheEntry,
+    LRUCache,
+    get_cache_manager,
+    init_cache_manager,
+)
+
+from oracle.ingestion.metrics import (
+    ContractMetricsCollector,
+    MetricRecord,
+    LoggingContext,
+    setup_structured_logging,
+    set_logging_context,
+    get_logging_context,
+    get_global_context,
+    set_global_context,
+    get_metrics_collector,
+    track_performance,
+    metrics_update_loop,
+    PROMETHEUS_AVAILABLE,
+    ingestion_parsing_rate_docs_per_second,
+    ingestion_chunking_rate_chunks_per_second,
+    ingestion_embedding_rate_chunks_per_second,
+    ingestion_extraction_rate_chunks_per_second,
+    ingestion_error_rate_percent,
+    ingestion_queue_size,
+)
+
+from oracle.ingestion.performance_profiler import (
+    PerformanceProfiler,
+    StageMetrics,
+    get_profiler,
+    profile_stage,
+    PipelineTimer,
+)
+
+from oracle.ingestion.sequence_packing import (
+    SequencePacker,
+    DynamicBatchSizer,
+    estimate_sequence_length,
+    calculate_optimal_batch_size,
+)
+
+from oracle.ingestion.ledger import (
+    IngestionLedger,
+    LedgerEntry,
+    StageRecord,
+    FailedEntry,
+    StageStatus,
+    FileStatus,
+)
+
+__all__ = [
+    # Parser
+    "DocumentParser",
+    "ParsedDocument",
+    "DocumentMetadata",
+    "DocumentType",
+    "ParserError",
+    "ParserCancelledError",
+    "ParserTimeoutError",
+    "ParserLimitExceededError",
+    "ParserProgress",
+    "ParserStats",
+    "AsyncParserPool",
+    # Chunking
+    "SemanticChunker",
+    "TextChunk",
+    "ChunkMetadata",
+    "ChunkingStrategy",
+    "ChunkingError",
+    "ChunkingCancelledError",
+    "ChunkingTimeoutError",
+    "ChunkingLimitExceededError",
+    "ChunkingProgress",
+    "ChunkingStats",
+    "AsyncChunkingPool",
+    # Entity extraction
+    "EntityExtractionWorker",
+    "Entity",
+    "EntityExtractionResult",
+    "EntityType",
+    "EntityExtractionError",
+    "EntityExtractionCancelledError",
+    "EntityExtractionTimeoutError",
+    "EntityExtractionProgress",
+    "EntityExtractionStats",
+    "AsyncEntityExtractionPool",
+    # Embedding
+    "EmbeddingWorker",
+    "EmbeddingResult",
+    "EmbeddingError",
+    "EmbeddingCancelledError",
+    "EmbeddingTimeoutError",
+    "EmbeddingLimitExceededError",
+    "QdrantError",
+    "EmbeddingProgress",
+    "EmbeddingStats",
+    "AsyncEmbeddingPool",
+    # File discovery
+    "FileDiscoveryWorker",
+    "DiscoveredFile",
+    "FileFilter",
+    "DiscoveryError",
+    "DiscoveryCancelledError",
+    "DiscoveryLimitExceededError",
+    "DiscoveryStats",
+    "DiscoveryProgress",
+    # Coordinator
+    "IngestionCoordinator",
+    "IngestionConfig",
+    "IngestionProgress",
+    "IngestionStats",
+    "IngestionStage",
+    # Vector store
+    "VectorStoreWorker",
+    "VectorPoint",
+    "VectorStoreResult",
+    "VectorStoreError",
+    "VectorStoreCancelledError",
+    "VectorStoreTimeoutError",
+    "QdrantConnectionError",
+    "CollectionNotFoundError",
+    "VectorStoreProgress",
+    "VectorStoreStats",
+    "AsyncVectorStorePool",
+    # NATS bus
+    "OracleNATSBus",
+    "NatsConfig",
+    "TaskMessage",
+    "ResultMessage",
+    "AgentMessage",
+    "EmbeddingPoint",
+    "load_nats_config",
+    # Cache
+    "CacheManager",
+    "CacheEntry",
+    "LRUCache",
+    "get_cache_manager",
+    "init_cache_manager",
+    # Metrics
+    "ContractMetricsCollector",
+    "MetricRecord",
+    "LoggingContext",
+    "setup_structured_logging",
+    "set_logging_context",
+    "get_logging_context",
+    "get_global_context",
+    "set_global_context",
+    "get_metrics_collector",
+    "track_performance",
+    "metrics_update_loop",
+    "PROMETHEUS_AVAILABLE",
+    # Performance
+    "PerformanceProfiler",
+    "StageMetrics",
+    "get_profiler",
+    "profile_stage",
+    "PipelineTimer",
+    # Sequence packing
+    "SequencePacker",
+    "DynamicBatchSizer",
+    "estimate_sequence_length",
+    "calculate_optimal_batch_size",
+    # Ledger
+    "IngestionLedger",
+    "LedgerEntry",
+    "StageRecord",
+    "FailedEntry",
+    "StageStatus",
+    "FileStatus",
+]

@@ -607,8 +607,10 @@ class ConfigManager:
 
         # Auto-derive qdrant url
         qd = d.get("qdrant", {})
-        if not qd.get("url") and qd.get("host") and qd.get("port"):
-            qd["url"] = "http://{}:{}".format(qd["host"], qd["port"])
+        if not qd.get("url"):
+            qh = qd.get("host", "localhost")
+            qp = qd.get("port", 6333)
+            qd["url"] = "http://{}:{}".format(qh, qp)
 
         return OracleConfig(
             environment=Environment(d.get("environment", "dev")),

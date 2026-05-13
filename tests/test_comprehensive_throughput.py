@@ -16,7 +16,7 @@ import structlog
 project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
 
-from oracle.ingestion.coordinator_optimized import IngestionCoordinatorOptimized, IngestionConfig
+from oracle.ingestion.coordinator import IngestionCoordinator, IngestionConfig
 
 logger = structlog.get_logger()
 
@@ -86,15 +86,13 @@ class ComprehensiveThroughputTest:
             vector_store_timeout=300,
             # Performance config
             max_workers=4,
-            enable_profiling=True,
-            enable_caching=True,
             # Progress config
             enable_progress=True,
             enable_monitoring=True,
         )
 
         # Create coordinator
-        coordinator = IngestionCoordinatorOptimized(config)
+        coordinator = IngestionCoordinator(config)
 
         # Run ingestion
         start_time = time.time()
@@ -107,9 +105,6 @@ class ComprehensiveThroughputTest:
 
         end_time = time.time()
         total_time = end_time - start_time
-
-        # Get statistics
-        # stats = coordinator.get_stats()
 
         # Calculate throughput
         results = {
@@ -134,8 +129,8 @@ class ComprehensiveThroughputTest:
             "entity_extraction": {
                 "time_seconds": stats.entity_extraction_time_seconds,
                 "entities_extracted": stats.entities_extracted,
-                "chunks_processed": stats.chunks_processed,
-                "chunks_per_second": stats.chunks_processed / stats.entity_extraction_time_seconds if stats.entity_extraction_time_seconds > 0 else 0,
+                "chunks_available": stats.chunks_created,
+                "chunks_per_second": stats.chunks_created / stats.entity_extraction_time_seconds if stats.entity_extraction_time_seconds > 0 else 0,
             },
             "embedding": {
                 "time_seconds": stats.embedding_time_seconds,
@@ -197,7 +192,7 @@ class ComprehensiveThroughputTest:
 
         print("ENTITY EXTRACTION:")
         print(f"  Time: {self.results['entity_extraction']['time_seconds']:.2f} seconds")
-        print(f"  Chunks: {self.results['entity_extraction']['chunks_processed']} chunks")
+        print(f"  Chunks: {self.results['entity_extraction']['chunks_available']} chunks")
         print(f"  Entities: {self.results['entity_extraction']['entities_extracted']} entities")
         print(f"  Throughput: {self.results['entity_extraction']['chunks_per_second']:.2f} chunks/second")
         print()

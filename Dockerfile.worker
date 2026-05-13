@@ -31,14 +31,20 @@ RUN apt-get update && \
     && rm -rf /var/lib/apt/lists/*
 
 # ---------------------------------------------------------------------------
-# Install Python dependencies from pyproject.toml
+# Install Oracle ingestion dependencies.
+# The worker container delegates GPU work to external services (TEI for
+# embeddings, GLiNER for entity extraction) so it only needs the lightweight
+# API-level packages.  Heavy ML deps (torch, gliner, infinity-emb) live in
+# the host GPU containers, not here.
+# nats-py added here (was missing from pyproject.toml deps).
 # ---------------------------------------------------------------------------
-# Copy only build-system and deps first for layer caching
 COPY pyproject.toml .
-RUN pip install --quiet hatchling && \
-    pip install --quiet . && \
-    # Ensure nats-py is present (it was missing from pyproject.toml deps)
-    pip install --quiet nats-py structlog
+RUN pip install --quiet \
+    pydantic 'pydantic-settings>=2.0' pyyaml 'python-dotenv>=1.0' \
+    aiohttp aiofiles \
+    'nats-py>=2.7' 'structlog>=23.2' \
+    'neo4j>=5.14' 'qdrant-client>=1.7' \
+    'pymupdf>=1.23' 'python-docx>=1.1' 'pillow>=10'
 
 # ---------------------------------------------------------------------------
 # Copy oracle package source

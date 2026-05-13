@@ -92,8 +92,10 @@ class CheckpointerPool:
             conninfo=dsn,
             max_size=max_size,
             min_size=1,
+            open=False,  # Don't auto-open in constructor (deprecated)
             **pool_kwargs,
         )
+        await pool._pool.open()
         # Warm the pool — open at least one connection so that early
         # failures surface right away instead of during first graph invoke.
         async with pool._pool.connection() as conn:
@@ -107,9 +109,16 @@ class CheckpointerPool:
 
         Must be called once after construction (before the first graph invoke).
         Idempotent — safe to call multiple times.
+
+        Uses an autocommit connection because the migration script includes
+        CREATE INDEX CONCURRENTLY, which cannot run inside a transaction block.
         """
+        import psycopg  # type: ignore[import-untyped]
         _pool = self._ensure()
+        # Setup requires autocommit because CREATE INDEX CONCURRENTLY
+        # cannot run inside a transaction block.
         async with _pool.connection() as conn:
+            await conn.set_autocommit(True)
             saver = AsyncPostgresSaver(conn)
             await saver.setup()
 
@@ -147,15 +156,19 @@ class CheckpointerPool:
 # Convenience: load from env vars
 # ---------------------------------------------------------------------------
 
-def dsn_from_env() -> str:
+def dsn_from_env(mask_password: bool = False) -> str:
     """Build a DSN from typical environment variables.
 
     Reads: ``POSTGRES_USER``, ``POSTGRES_PASSWORD``, ``POSTGRES_DB``,
            ``POSTGRES_HOST``, ``POSTGRES_PORT``
+
+    By default returns the real password.  Pass ``mask_password=True``
+    for safe logging/display.
     """
-    user = os.environ.get("POSTGRES_USER", "oracle")
+    user = os.environ.get("POSTGRES_USER", "postgres")
     password = os.environ.get("POSTGRES_PASSWORD", "oracle_secret")
     dbname = os.environ.get("POSTGRES_DB", "oracle")
     host = os.environ.get("POSTGRES_HOST", "localhost")
     port = os.environ.get("POSTGRES_PORT", "15432")
-    return f"postgresql://{user}:{password}@{host}:{port}/{dbname}"
+    pw = "***" if mask_password else password
+    return f"postgresql://{user}:{pw}@{host}:{port}/{dbname}"
