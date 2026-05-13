@@ -2,7 +2,8 @@
 NATS JetStream — Stream initialization for ORACLE Swarm.
 
 Run once at infrastructure boot (or on every boot — idempotent).
-Creates the three core streams using the NATS Python client.
+Creates all 6 streams + 6 dead-letter queues using canonical STREAM_DEFS
+from oracle.ingestion.nats_protocol.
 
 Usage:
     python init-nats-streams.py --url nats://oracle-nats:4222 --auth your_token
@@ -12,86 +13,144 @@ import argparse
 import asyncio
 import sys
 import importlib
-import subprocess
 
 # Install nats-py if not available
 try:
     import nats
 except ImportError:
     print("Installing nats-py...")
+    subprocess = importlib.import_module("subprocess")
     subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "nats-py"])
     nats = importlib.import_module("nats")
 
 JsApi = importlib.import_module("nats.js.api")
 StreamConfig = JsApi.StreamConfig
-StorageType = JsApi.StorageType
-RetentionPolicy = JsApi.RetentionPolicy
+DiscardPolicy = JsApi.DiscardPolicy
 
 
-# Stream specs as raw dicts — converted to StreamConfig after imports
-STREAM_DEFS = [
-    {
-        "name": "oracle-tasks",
-        "subjects": ["oracle.tasks.>"],
-        "retention": RetentionPolicy.WORK_QUEUE,
-        "max_age": 30 * 24 * 60 * 60,
-        "storage": StorageType.FILE,
-        "replicas": 1,
-        "max_msgs": 50_000,
-    },
-    {
-        "name": "oracle-results",
-        "subjects": ["oracle.results.>"],
-        "retention": RetentionPolicy.LIMITS,
-        "max_msgs": 100_000,
-        "storage": StorageType.FILE,
-        "replicas": 1,
-    },
-    {
-        "name": "oracle-agents",
-        "subjects": ["oracle.agents.>"],
-        "retention": RetentionPolicy.WORK_QUEUE,
-        "max_age": 7 * 24 * 60 * 60,
-        "storage": StorageType.FILE,
-        "replicas": 1,
-        "max_msgs": 25_000,
-    },
-]
+def _get_stream_defs():
+    """Import canonical STREAM_DEFS from nats_protocol module."""
+    try:
+        from oracle.ingestion.nats_protocol import STREAM_DEFS, _dlq_def, DLQ_SUFFIX
+        all_defs = {}
+        for name, cfg in STREAM_DEFS.items():
+            all_defs[name] = cfg
+            all_defs[name + DLQ_SUFFIX] = _dlq_def(name)
+        return all_defs
+    except ImportError:
+        # Fallback: define inline for standalone usage
+        from nats.js.api import RetentionPolicy, StorageType
+        return {
+            "oracle.ingestion": {
+                "subjects": ["oracle.ingestion.*"],
+                "retention": RetentionPolicy.WORK_QUEUE,
+                "storage": StorageType.FILE,
+                "max_age": 30 * 24 * 60 * 60,
+                "max_msgs": 500_000,
+                "max_msg_size": 5 * 1024 * 1024,
+                "discard": DiscardPolicy.OLD,
+                "num_replicas": 1,
+            },
+            "oracle.extraction": {
+                "subjects": ["oracle.extraction.*"],
+                "retention": RetentionPolicy.WORK_QUEUE,
+                "storage": StorageType.FILE,
+                "max_age": 14 * 24 * 60 * 60,
+                "max_msgs": 200_000,
+                "max_msg_size": 2 * 1024 * 1024,
+                "discard": DiscardPolicy.OLD,
+                "num_replicas": 1,
+            },
+            "oracle.embedding": {
+                "subjects": ["oracle.embedding.*"],
+                "retention": RetentionPolicy.WORK_QUEUE,
+                "storage": StorageType.FILE,
+                "max_age": 14 * 24 * 60 * 60,
+                "max_msgs": 500_000,
+                "max_msg_size": 2 * 1024 * 1024,
+                "discard": DiscardPolicy.OLD,
+                "num_replicas": 1,
+            },
+            "oracle.graph_writes": {
+                "subjects": ["oracle.graph_writes.*"],
+                "retention": RetentionPolicy.WORK_QUEUE,
+                "storage": StorageType.FILE,
+                "max_age": 14 * 24 * 60 * 60,
+                "max_msgs": 200_000,
+                "max_msg_size": 5 * 1024 * 1024,
+                "discard": DiscardPolicy.OLD,
+                "num_replicas": 1,
+            },
+            "oracle.investigation": {
+                "subjects": ["oracle.investigation.*"],
+                "retention": RetentionPolicy.WORK_QUEUE,
+                "storage": StorageType.FILE,
+                "max_age": 30 * 24 * 60 * 60,
+                "max_msgs": 100_000,
+                "max_msg_size": 2 * 1024 * 1024,
+                "discard": DiscardPolicy.OLD,
+                "num_replicas": 1,
+            },
+            "oracle.results": {
+                "subjects": ["oracle.results.*"],
+                "retention": RetentionPolicy.LIMITS,
+                "storage": StorageType.FILE,
+                "max_msgs": 1_000_000,
+                "max_age": 90 * 24 * 60 * 60,
+                "discard": DiscardPolicy.OLD,
+                "num_replicas": 1,
+            },
+        }
 
 
-async def init_streams(url: str = "nats://localhost:4222", auth: str | None = None) -> None:
-    # Build connect kwargs
+async def init_streams(
+    url: str = "nats://localhost:4222",
+    auth: str | None = None,
+) -> None:
     connect_kwargs: dict = {"reconnect_time_wait": 1}
     if auth:
         connect_kwargs["token"] = auth
 
-    conn = await nats.connect(url, **connect_kwargs)
+    nc = await nats.connect(url, **connect_kwargs)
+    js = nc.jetstream()
+    stream_defs = _get_stream_defs()
 
-    for defn in STREAM_DEFS:
-        name = defn.pop("name")
+    created = 0
+    existing = 0
+    errors = 0
+
+    for name, cfg in stream_defs.items():
         try:
-            js = conn.jetstream()
             info = await js.stream_info(name)
-            print(f"  Stream '{name}' already exists — {info.state.messages} messages")
+            print(f"  [existing] {name} — {info.state.messages} messages")
+            existing += 1
         except Exception:
             try:
-                js = conn.jetstream()
-                await js.add_stream(
+                stream_cfg = StreamConfig(
                     name=name,
-                    subjects=defn["subjects"],
-                    retention=defn["retention"],
-                    max_age=defn.get("max_age", 0),
-                    storage=defn["storage"],
-                    max_msgs=defn.get("max_msgs", 0) or None,
+                    subjects=cfg["subjects"],
+                    retention=cfg.get("retention"),
+                    storage=cfg.get("storage"),
+                    max_age=cfg.get("max_age", 0),
+                    max_msgs=cfg.get("max_msgs", 0),
+                    max_msg_size=cfg.get("max_msg_size", 0),
+                    discard=cfg.get("discard", DiscardPolicy.OLD),
+                    num_replicas=cfg.get("num_replicas", 1),
                 )
-                print(f"  Stream '{name}' created ({', '.join(defn['subjects'])})")
+                await js.add_stream(config=stream_cfg)
+                print(f"  [created]  {name} ({', '.join(cfg['subjects'])})")
+                created += 1
             except Exception as e:
                 if "already" in str(e).lower():
-                    print(f"  Stream '{name}' already exists — skipping")
+                    print(f"  [existing] {name} — already exists")
+                    existing += 1
                 else:
-                    print(f"  ERROR creating '{name}': {e}", file=sys.stderr)
+                    print(f"  [ERROR]    {name}: {e}", file=sys.stderr)
+                    errors += 1
 
-    await conn.close()
+    await nc.close()
+    print(f"
+Summary: {created} created, {existing} existing, {errors} errors")
 
 
 async def main():
@@ -101,7 +160,7 @@ async def main():
     args = parser.parse_args()
 
     print("ORACLE NATS JetStream initialization")
-    print(f"Connecting to {args.url}...")
+    print(f"  Connecting to {args.url}...")
     await init_streams(args.url, auth=args.auth)
     print("Done.")
 
