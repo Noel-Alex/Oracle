@@ -2132,3 +2132,43 @@ The issue may be related to how the complete E2E test is calling the batch write
 - Complete E2E test: ❌ FAILED (702/2948 vectors stored)
 
 Phase 9 — STATUS: IN PROGRESS - INVESTIGATING BATCH WRITE ISSUE — 2026-05-13
+
+## Phase 9 — Data Loss Resolution — 2026-05-13 (CONTINUED)
+
+### Critical Finding (2026-05-13 12:20)
+
+**Root Cause Identified:**
+The issue is NOT with the embedding code or metadata availability. All 2948 points are being created and sent to Qdrant, and all batch writes report success. However, only 702 points are actually persisted in Qdrant.
+
+**Evidence:**
+- ✅ All 2948 points were supposed to be stored (93 batch writes)
+- ✅ All batch writes reported success (no errors in Qdrant logs)
+- ✅ No chunks without metadata (logging confirmed all chunks have metadata)
+- ✅ No duplicate chunk IDs or point IDs
+- ❌ Only 702 points are actually in Qdrant (76% data loss)
+- ⚠️  Qdrant WAL has two 32MB files (open-1 and open-2), suggesting WAL rollover
+
+**Hypothesis:**
+The Qdrant WAL (Write-Ahead Log) is filling up and rolling over during the batch writes, causing points to be lost. The WAL configuration has a default capacity of 32MB, which may be insufficient for processing 2948 points in rapid succession.
+
+**Next Steps:**
+- [ ] Increase Qdrant WAL capacity in docker-compose.yml
+- [ ] Test with increased WAL capacity
+- [ ] Consider reducing batch size to reduce WAL pressure
+- [ ] Investigate if Qdrant optimization is deleting points
+- [ ] Check if there's a timing issue with WAL flush vs. batch write completion
+
+**Test Results Summary:**
+- Minimal E2E test: ✅ PASSED (1/1 vectors stored)
+- Isolated batch write (single worker): ✅ PASSED (100/100 vectors stored)
+- Isolated batch write (4 workers): ✅ PASSED (100/100 vectors stored)
+- Complete E2E test: ❌ FAILED (702/2948 vectors stored - 76% data loss)
+
+**Logging Results:**
+- Total batch writes: 93
+- Total points to store: 2948
+- Chunks without metadata: 0
+- Batch write errors: 0
+- Points actually stored: 702
+
+Phase 9 — STATUS: IN PROGRESS - WAL ISSUE IDENTIFIED — 2026-05-13
