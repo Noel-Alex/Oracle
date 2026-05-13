@@ -125,3 +125,11 @@ INDEXES = [
     { "id": "source_url",              "label": "Source",        "properties": ["url"] },
     { "id": "source_type",             "label": "Source",        "properties": ["type"] },
 ]
+
+# ── Convenient combined registry ─────────────────────────────────────────────
+MIGRATIONS = {
+    "nodes": NODES,
+    "relationships": RELATIONSHIPS,
+    "constraints": CONSTRAINTS,
+    "indexes": INDEXES,
+}

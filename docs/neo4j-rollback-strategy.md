@@ -1,44 +1,42 @@
 # Neo4j Schema Rollback Strategy
 
-> Documented at 2026-05-13 · Migration `001_initial_schema`
+**Created:** 2026-05-13  **Migration:** `001_initial_schema`
 
-## Overview
+## Summary
 
-Every constraint and index in the ORACLE knowledge graph is created with
-`IF NOT EXISTS` and dropped with `IF EXISTS`.  This makes all DDL operations
-idempotent -- running a migration twice, or mixing partial forward/rollback
-cycles, will never raise a `SchemaError`.
+All schema objects (constraints + indexes) in the ORACLE knowledge graph are
+created with `IF NOT EXISTS` and dropped with `IF EXISTS`.  This makes forward
+migrations and rollbacks inherently idempotent -- safe to re-run at any time.
 
-## Automatic rollback via the migration runner
+## How rollback works
+
+### Via MigrationRunner (recommended)
 
 ```python
 from neo4j import GraphDatabase
 from oracle.migrations import MigrationRunner
 
-driver = GraphDatabase.driver("bolt://localhost:7687", auth=("neo4j", "secret"))
+driver = GraphDatabase.driver(NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD))
 runner = MigrationRunner(driver)
 
 # Roll back the most recent migration
-result = runner.rollback_latest()
-assert result.ok
+runner.rollback_latest()
 
 # Roll back everything
-results = runner.rollback_all()
-for r in results:
-    print(f"  {r.migration_id}: {'ok' if r.ok else 'FAIL: ' + r.error}")
+runner.rollback_all()
+
+# Roll back to (but not including) a specific migration
+runner.rollback_to("001_initial_schema")
 ```
 
-## Manual rollback (emergency)
+### Manual Cypher (emergency)
 
-If the migration runner itself is unusable (corrupted _MigrationHistory, driver
-unavailable, etc.), the raw Cypher rollback statements live in
-`001_initial_schema.py` under the `ROLLBACK` constant.  Paste them into the
-Neo4j Browser (`http://localhost:7474`) or `cypher-shell`:
+The complete ROLLBACK Cypher list lives in:
+`oracle/migrations/001_initial_schema.py` (the `ROLLBACK` constant).
 
-```bash
-# Roll back ALL constraints and indexes from 001_initial_schema
-# WARNING: deletes any _MigrationHistory node for this migration too.
-cypher-shell -u neo4j -p <password> <<'CYPHER'
+Run in Neo4j Browser (http://localhost:7474) or cypher-shell:
+
+```sql
 DROP CONSTRAINT document_id IF EXISTS;
 DROP CONSTRAINT chunk_id IF EXISTS;
 DROP CONSTRAINT entity_id IF EXISTS;
@@ -47,36 +45,45 @@ DROP CONSTRAINT inference_id IF EXISTS;
 DROP CONSTRAINT investigation_id IF EXISTS;
 DROP CONSTRAINT source_id IF EXISTS;
 DROP INDEX document_title IF EXISTS;
-...  (see ROLLBACK list in 001_initial_schema.py for the full set)
-CYPHER
+-- ... (see file for all 24 ROLLBACK statements)
 ```
 
-## Node data safety
+## Data safety
 
-Constraints and indexes are metadata-only -- dropping them does **not** delete
-any node or relationship data.  After a rollback + re-apply cycle:
-- All Document / Chunk / Entity / Claim / Inference / Investigation / Source
-  nodes remain intact.
-- Relationships (CONTAINS, MENTIONED_IN, etc.) are untouched.
-- Only the performance guarantees (index-backed lookups) and uniqueness
-  guarantees (constraints) are temporarily absent during the window between
-  DROP and CREATE.
-
-## Rollback order
-
-Statements run in reverse dependency order:
-1. Drop unique constraints (implicitly removes the backing B-tree index)
-2. Drop manually-created non-unique indexes
-
-This order is important because some non-unique indexes may depend on a
-constraint having *not* yet been dropped (in older Neo4j versions).  Neo4j 5
-handles `IF EXISTS` gracefully regardless, but the ordered list is kept for
-correctness.
+- **Constraints/indexes are metadata only.** Dropping them does NOT delete nodes
+  or relationships. After rollback + re-apply, all data survives intact.
+- _MigrationHistory tracking nodes are the ONLY nodes affected by rollback._
+- If duplicate `unique_property` values exist when re-applying, the UNIQUE
+  constraint will silently fail to create (IF NOT EXISTS).  Run a duplicate
+  check query before re-applying if data integrity is critical.
 
 ## Residual risks
 
-| Risk | Mitigation |
-|------|-----------|
-| Data already has duplicates when re-applying UNIQUE constraint | The `IF NOT EXISTS` prevents errors, but the constraint won't be created. Run a `MATCH ... WITH ... COUNT > 1` query first to check for duplicates before relying on uniqueness. |
-| `FORWARD` partially fails (e.g. out of memory mid-way) | Each Cypher runs in its own transaction. Already-executed statements are committed. The migration runner records the failure in `MigrationResult.error` and stops. Re-running applies only the remaining `IF NOT EXISTS` statements. |
-| Neo4j version upgrade changes DDL syntax | The migration modules are version-pinned to Neo4j 5. A future migration (002_) would handle syntax changes. Old migrations stay idempotent. |
+| Risk | Likelihood | Mitigation |
+|------|-----------|-----------|
+| Partial migration failure (mid-way DDL error) | Low | Each statement is its own implicit transaction; already-applied statements stay. Re-run applies remaining IF NOT EXISTS statements. |
+| Neo4j version upgrade changes DDL syntax | Low (pinned to 5.x) | Future migrations (002_...) handle syntax changes. Old migrations stay idempotent via IF NOT EXISTS. |
+| Data has duplicates preventing UNIQUE constraint | Medium | Run duplicate detection query before re-apply: `MATCH (n:Label) RETURN n.id, count(*) HAVING count(*) > 1` |
+| _MigrationHistory node corrupted | Very low | Manual cleanup: `MATCH (h:_MigrationHistory) DELETE h` then re-run migrations. |
+
+## Migration ordering
+
+Constraints are created before indexes (some indexes may depend on constraint
+backing). Rollback drops constraints first (which implicitly removes their
+backing index), then manually-created non-unique indexes.
+
+## Verification after rollback
+
+Run in Neo4j Browser:
+
+```sql
+SHOW CONSTRAINTS;   -- should NOT list ORACLE constraints
+SHOW INDEXES;       -- should NOT list ORACLE indexes
+```
+
+Or programmatically:
+
+```python
+for mig_id, applied in runner.status():
+    assert not applied, f"{mig_id} should be rolled back"
+```

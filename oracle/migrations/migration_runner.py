@@ -1,33 +1,11 @@
-"""
-oracle.migrations.migration_runner -- Neo4j schema migration runner.
-
-Discovers migration modules in oracle/migrations/ (files matching
-<version>_<name>.py with MIGRATION_ID, FORWARD, ROLLBACK attributes),
-tracks applied migrations in a _MigrationHistory node type inside Neo4j,
-and executes Cypher forward / rollback statements via the official driver.
-
-Key design decisions:
-- Idempotent: all statements use IF NOT EXISTS / IF EXISTS so re-running
-  a completed migration is safe.
-- Transaction-per-statement: each Cypher statement runs in its own implicit
-  transaction so a single failure doesn't roll back earlier successful
-  constraint/index creations (Neo4j allows this; DDL statements are
-  auto-committed individually anyway).
-- Migration history is stored in a hidden _MigrationHistory node so it
-  survives ROLLBACK of all user-facing constraints/indexes.
-
-Usage:
-    from oracle.migrations.migration_runner import MigrationRunner
-    from neo4j import GraphDatabase
-
-    driver = GraphDatabase.driver(NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASS))
-    runner = MigrationRunner(driver)
-    runner.run_all()           # apply all pending migrations
-    runner.rollback_all()      # roll back every applied migration
-    runner.rollback_latest()   # roll back the most recent one
-"""
-
+"""Neo4j schema migration runner."""
 from __future__ import annotations
+
+from pathlib import Path
+
+
+def get_migrations_dir() -> Path:
+    return Path(__file__).resolve().parent
 
 import importlib.util
 import logging
