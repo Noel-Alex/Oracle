@@ -1,8 +1,10 @@
 # ORACLE — Augmented Master Plan v2.0
 ## Omnidirectional Research Agent with Corpus Logic and Epistemological Engine
 
+> **⚠️ RESEARCH ARTIFACT** — This document contains validated research findings but references a superseded v1-first implementation model. D019 (swarm-first) is the active architecture. Specific implementation guidance (SQLite checkpointing, single-machine constraints) has been superseded. The research on tech stack choices (LangGraph, Neo4j, Qdrant, Docling, infinity-emb, GLiNER2, Textual, 3d-force-graph, MCP, jina-embeddings) remains valid and actively used. Read for tech validation, not implementation phases.
+
 **Date:** 2026-05-01  
-**Status:** Research Complete, Implementation Ready  
+**Status:** Research artifact (implementation model superseded by D019)  
 **Based On:** Original Claude specification + Extensive 2025-2026 Research
 
 ---
@@ -14,7 +16,7 @@ This document represents the **augmented and validated** architecture for ORACLE
 ### Key Research Findings
 
 1. **Graph RAG is now mainstream** — Neo4j + LangChain + vector databases is the standard pattern
-2. **LangGraph is the right choice** — SQLite checkpointing provides perfect pause/resume semantics
+2. **LangGraph is the right choice** — PostgreSQL checkpointing provides durable, concurrent-safe pause/resume semantics
 3. **Neo4j GDS works on Community** — No Enterprise license required for PageRank/Louvain
 4. **infinity-emb is superior** — Dynamic batching provides 10-50x throughput improvement
 5. **Docling is the clear winner** — Unified pipeline for all modalities (PDF, images, video, audio)

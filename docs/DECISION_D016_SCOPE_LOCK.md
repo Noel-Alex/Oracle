@@ -1,8 +1,10 @@
 # Decision D016: Scope Lock — Single Machine v1, Swarm v2
 
-**Status:** APPROVED  
-**Date:** 2025-05-02  
-**Decision:** Implement v1 as single-machine deployment, v2 as swarm upgrade
+> **⚠️ SUPERSEDED** by D019 (2026-05-13). ORACLE is now swarm-first. PostgreSQL, NATS JetStream, LiteLLM Gateway, Docker worker pool, shared Neo4j, and shared Qdrant are Phase 0/1 infrastructure. See `docs/DECISION_D019_SWARM_FIRST.md` for the active plan. This document is retained as historical context.
+
+**Status:** ❌ Superseded by D019
+**Date:** 2025-05-02
+**Decision:** ~~Implement v1 as single-machine deployment, v2 as swarm upgrade~~
 
 ---
 

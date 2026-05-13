@@ -1,28 +1,187 @@
-# ORACLE Docker Compose
-# GPU-accelerated services for the ingestion pipeline
+# ORACLE Docker Compose — Full-Scale Infrastructure
 #
 # Services:
-#   tei-emb    — Text Embeddings Inference (jina-embeddings-v5)
-#   gliner     — GLiNER2 Entity Extraction (GPU)
-#   qdrant     — Vector database
-#   nats       — NATS JetStream message bus (reliable delivery layer)
+#   postgres    — PostgreSQL for LangGraph checkpointing + durable metadata
+#   nats        — NATS JetStream for task distribution
+#   litellm     — LiteLLM Gateway for multi-provider routing and failover
+#   neo4j       — Neo4j + GDS plugin for graph reasoning
+#   qdrant      — Qdrant vector database
+#   tei-emb     — Text Embeddings Inference (embeddings)
+#   gliner      — GLiNER2 Entity Extraction (GPU)
+#
+# GPU notes:
+#   - tei-emb and gliner both reserve GPU. On a single GPU host they share.
+#     Start selectively: docker compose up -d tei-emb  (or gliner)
 #
 # Usage:
-#   docker compose up -d                # start all
-#   docker compose up -d gliner         # start GLiNER only
-#   docker compose logs -f gliner       # follow logs
-#   docker compose down                 # stop all
+#   docker compose up -d                      # start all services
+#   docker compose up -d postgres nats qdrant # start infra only (no GPU)
+#   docker compose up -d tei-emb              # start embeddings only
+#   docker compose logs -f <service>          # follow logs
+#   docker compose down                       # stop all
 #
-version: "3.9"
+# Port mapping (host:container) — avoids conflicts with Honcho (8000),
+# Firecrawl (3002), Obsidian MCP (8765):
+#   PostgreSQL    15432 -> 5432
+#   NATS client   4222  -> 4222
+#   NATS monitor  8222  -> 8222
+#   LiteLLM       4000  -> 4000
+#   Neo4j HTTP    7474  -> 7474
+#   Neo4j Bolt    7687  -> 7687
+#   Qdrant HTTP   16333 -> 6333
+#   Qdrant gRPC   16334 -> 6334
+#   TEI           7997  -> 80
+#   GLiNER        8001  -> 8001
 
 services:
   # -----------------------------------------------------------------------
-  # Text Embeddings Inference (TEI)
-  # GPU-accelerated embeddings via HuggingFace text-embeddings-inference
+  # PostgreSQL — LangGraph checkpointing, durable metadata, user/agent state
+  # -----------------------------------------------------------------------
+  postgres:
+    image: postgres:17-alpine
+    container_name: oracle-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-oracle}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme}
+      POSTGRES_DB: ${POSTGRES_DB:-oracle}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "15432:5432"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-oracle} -d ${POSTGRES_DB:-oracle}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # -----------------------------------------------------------------------
+  # NATS JetStream — Reliable message bus for task distribution
+  # -----------------------------------------------------------------------
+  nats:
+    image: nats:2.10-alpine
+    container_name: oracle-nats
+    command:
+      - "--js"
+      - "--store_dir=/data/nats"
+      - "--http_port=8222"
+    volumes:
+      - nats_data:/data
+    ports:
+      - "4222:4222"    # Client connections
+      - "8222:8222"    # Monitoring / HTTP
+      - "6222:6222"    # Route connections (cluster)
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8222/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # -----------------------------------------------------------------------
+  # LiteLLM Gateway — Multi-provider LLM routing with failover
+  # -----------------------------------------------------------------------
+  litellm:
+    image: ghcr.io/berriai/litellm:main-latest
+    container_name: oracle-litellm
+    environment:
+      LITELLM_LOG: ${LITELLM_LOG:-info}
+      # Provider API keys — set in .env
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      # Optional local provider
+      OPENAI_API_BASE: ${OPENAI_API_BASE:-}  # e.g. http://host.docker.internal:8080/v1
+    volumes:
+      - ${LITELLM_CONFIG_PATH:-./docker/litellm/config.yaml}:/app/config.yaml
+    ports:
+      - "4000:4000"
+    working_dir: /app
+    command:
+      - "--config"
+      - "config.yaml"
+      - "--port"
+      - "4000"
+      - "--num_workers"
+      - "8"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:4000/health/liveliness"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    # Wait for config before starting
+    # If LITELLM_CONFIG_PATH is not set, provide a minimal config via bind mount
+
+  # -----------------------------------------------------------------------
+  # Neo4j + GDS — Graph database with Graph Data Science plugin
+  # -----------------------------------------------------------------------
+  neo4j:
+    image: neo4j:5-enterprise
+    container_name: oracle-neo4j
+    environment:
+      NEO4J_AUTH: ${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD:-changeme}
+      NEO4J_ACCEPT_LICENSE_AGREEMENT: "yes"
+      NEO4J_PLUGINS: '["apoc", "graph-data-science"]'
+      NEO4J_SERVER_BOLT_ADVERTISED_ADDRESS: :7687
+      NEO4J_db_memory_heap_max__size: ${NEO4J_HEAP_MAX:-2G}
+      NEO4J_db_memory_pagecache_size: ${NEO4J_PAGECACHE:-2G}
+      NEO4J_dbms_databases_default__to__read__only: "false"
+      NEO4J_dbms_security_procedures_unrestricted: "apoc.*,gds.*"
+      NEO4J_dbms_security_procedures_allowlist: "apoc.*,gds.*"
+    volumes:
+      - neo4j_data:/data
+      - neo4j_logs:/logs
+      - neo4j_plugins:/plugins
+    ports:
+      - "7474:7474"    # HTTP browser UI
+      - "7687:7687"    # Bolt protocol
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u ${NEO4J_USER:-neo4j} -p ${NEO4J_PASSWORD:-changeme} 'RETURN 1' || exit 1"]
+      interval: 30s
+      timeout: 15s
+      retries: 5
+      start_period: 120s  # Neo4j + plugins take a while to initialize
+
+  # -----------------------------------------------------------------------
+  # Qdrant — Vector database for similarity search
+  # -----------------------------------------------------------------------
+  qdrant:
+    image: qdrant/qdrant:v1.13.2
+    container_name: oracle-qdrant
+    volumes:
+      - qdrant_storage:/qdrant/storage
+    ports:
+      - "16333:6333"
+      - "16334:6334"
+    environment:
+      QDRANT__SERVICE__GRPC_PORT: 6334
+      QDRANT__SERVICE__HTTP_PORT: 6333
+      QDRANT__LOG_LEVEL: ${QDRANT_LOG_LEVEL:-info}
+      QDRANT__STORAGE__WAL__CAPACITY_MB: 1024
+      QDRANT__STORAGE__WAL__SEGMENTS_AHEAD: 4
+      QDRANT__STORAGE__PERFORMANCE__MAX_OPTIMIZATION_THREADS: 2
+      QDRANT__SERVICE__MAX_REQUEST_SIZE_MB: 32
+      QDRANT__SERVICE__MAX_WORKERS: 0
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:6333/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # -----------------------------------------------------------------------
+  # Text Embeddings Inference (TEI) — GPU-accelerated embeddings
   # -----------------------------------------------------------------------
   tei-emb:
     image: ghcr.io/huggingface/text-embeddings-inference:cuda-1.9
     container_name: tei-emb
+    profiles:
+      - gpu  # Only start with: docker compose --profile gpu up -d tei-emb
     deploy:
       resources:
         reservations:
@@ -31,15 +190,15 @@ services:
               count: 1
               capabilities: [gpu]
     environment:
-      - HUGGINGFACE_HUB_CACHE=/data
-      - NVIDIA_VISIBLE_DEVICES=all
+      HUGGINGFACE_HUB_CACHE: /data
+      NVIDIA_VISIBLE_DEVICES: all
     volumes:
       - tei_data:/data
     ports:
       - "7997:80"
     command:
       - --model-id
-      - jinaai/jina-embeddings-v5-text-small-retrieval
+      - ${TEI_MODEL:-jinaai/jina-embeddings-v5-text-small-retrieval}
       - --dtype
       - float16
       - --max-client-batch-size
@@ -54,8 +213,7 @@ services:
       retries: 3
 
   # -----------------------------------------------------------------------
-  # GLiNER2 Entity Extraction Service
-  # GPU-accelerated Named Entity Recognition (NER)
+  # GLiNER2 — GPU-accelerated Named Entity Recognition
   # -----------------------------------------------------------------------
   gliner:
     build:
@@ -63,6 +221,8 @@ services:
       dockerfile: Dockerfile
     image: oracle-gliner:latest
     container_name: oracle-gliner
+    profiles:
+      - gpu  # Only start with: docker compose --profile gpu up -d gliner
     deploy:
       resources:
         reservations:
@@ -71,11 +231,11 @@ services:
               count: 1
               capabilities: [gpu]
     environment:
-      - GLINER_MODEL=urchade/gliner_multi-v2.1
-      - GLINER_HOST=0.0.0.0
-      - GLINER_PORT=8001
-      - NVIDIA_VISIBLE_DEVICES=all
-      - HF_HOME=/cache
+      GLINER_MODEL: ${GLINER_MODEL:-urchade/gliner_multi-v2.1}
+      GLINER_HOST: 0.0.0.0
+      GLINER_PORT: 8001
+      NVIDIA_VISIBLE_DEVICES: all
+      HF_HOME: /cache
     volumes:
       - gliner_cache:/cache
       - gliner_data:/data
@@ -88,62 +248,17 @@ services:
       timeout: 10s
       retries: 3
 
-  # -----------------------------------------------------------------------
-  # Qdrant Vector Database
-  # Stores embeddings with metadata for similarity search
-  # Using v1.13.2 with optimized configuration to prevent data loss
-  # -----------------------------------------------------------------------
-  qdrant:
-    image: qdrant/qdrant:v1.13.2
-    container_name: oracle-qdrant
-    volumes:
-      - qdrant_storage:/qdrant/storage
-    ports:
-      - "16333:6333"
-      - "16334:6334"
-    environment:
-      - QDRANT__SERVICE__GRPC_PORT=6334
-      - QDRANT__SERVICE__HTTP_PORT=6333
-      - QDRANT__LOG_LEVEL=DEBUG
-      - QDRANT__STORAGE__WAL__CAPACITY_MB=1024  # Increased to 1GB to prevent WAL rollover
-      - QDRANT__STORAGE__WAL__SEGMENTS_AHEAD=4  # Pre-allocate more WAL segments
-      - QDRANT__STORAGE__PERFORMANCE__MAX_OPTIMIZATION_THREADS=2  # Limit optimization threads
-      - QDRANT__SERVICE__MAX_REQUEST_SIZE_MB=32  # Allow larger requests
-      - QDRANT__SERVICE__MAX_WORKERS=0  # Auto-detect workers
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:6333/healthz"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-
-  # -----------------------------------------------------------------------
-  # NATS JetStream
-  # High-performance message bus for reliable vector ingestion
-  # Provides persistent message streams with exactly-once delivery guarantees
-  # -----------------------------------------------------------------------
-  nats:
-    image: nats:2.10-alpine
-    container_name: oracle-nats
-    command:
-      - "--js"
-      - "--store_dir=/data/nats"
-      - "--http_port=8222"
-    volumes:
-      - nats_data:/data
-    ports:
-      - "4222:4222"   # Client connections
-      - "8222:8222"   # Monitoring
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8222/healthz"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-
 volumes:
+  postgres_data:
+  nats_data:
+  neo4j_data:
+  neo4j_logs:
+  neo4j_plugins:
+  qdrant_storage:
   tei_data:
   gliner_cache:
   gliner_data:
-  qdrant_storage:
-  nats_data:
+
+networks:
+  default:
+    name: oracle-net

@@ -1,9 +1,13 @@
 # ORACLE Master TODO
 
+> **⚠️ SUPERSEDED** — This v1-first task list has been superseded by D019 (swarm-first architecture). See `docs/DECISION_D019_SWARM_FIRST.md` for the active swarm-first implementation tasks. Retained as migration context.
+>
+> **ALL WORKERS:** Before starting any task, read `docs/ENGINEERING_DEFINITION_OF_DONE.md`. All completions MUST satisfy its criteria.
+
 **Version:** 1.0  
 **Date:** 2026-05-03  
-**Status:** Active  
-**Based On:** Implementation Roadmap v1.0
+**Status:** Superseded by D019 (2026-05-13)  
+**Based On:** Replaced by decision D019 (superseded)
 
 ---
 

@@ -8,7 +8,7 @@
 
 ## Context
 
-ORACLE v1 runs on a single machine with an RTX 4080 (12GB VRAM). Multiple GPU-bound services compete for VRAM:
+ORACLE's worker nodes run on machines with RTX 4080 (12GB VRAM). Multiple GPU-bound services compete for VRAM within each worker:
 - **infinity-emb** (embedding server): ~0.6-1GB for jina-embeddings-v5-text-small
 - **GLiNER2** (entity extraction): ~400MB-1GB for gliner2-base-v1
 - **Visualization** (3d-force-graph): ~1-2GB (only active during visualization)

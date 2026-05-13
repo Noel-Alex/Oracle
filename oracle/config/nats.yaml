@@ -1,0 +1,19 @@
+# NATS JetStream configuration for ORACLE Swarm
+# Loaded by oracle.ingestion.nats_bus.load_nats_config()
+
+url: "nats://localhost:4222"
+connect_timeout: 5.0
+reconnect_time_wait: 2.0
+max_reconnect_attempts: 10
+
+# Optional authentication (pick one)
+# token: "your-nats-token"
+# credentials: "/path/to/creds.jwt"
+
+# Consumer defaults
+max_deliver: 3
+ack_wait: 30.0
+
+# Backward compat: legacy embedding stream
+embedding_stream_name: "oracle_embeddings"
+embedding_subject_prefix: "oracle.embedding."

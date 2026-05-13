@@ -1,9 +1,11 @@
 # ORACLE Implementation Roadmap
 
+> **⚠️ SUPERSEDED** — This v1-first phased roadmap (SQLite → PostgreSQL migration) has been superseded by D019 (swarm-first architecture). ORACLE now begins at full-scale distributed architecture. This document is retained as migration context and historical reference. See `docs/DECISION_D019_SWARM_FIRST.md` for the active implementation plan.
+
 **Version:** 1.0  
 **Date:** 2025-05-02  
-**Status:** Ready for Implementation  
-**Based On:** Approved decisions D016, D017, D018
+**Status:** Superseded by D019 (2026-05-13)  
+**Based On:** Replaced by decision D019 (superseded)
 
 ---
 

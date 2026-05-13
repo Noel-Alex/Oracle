@@ -2,7 +2,17 @@
 
 **Purpose:** Track all architectural and technology decisions with rationale and alternatives considered.
 
-**Last Updated:** 2026-05-01
+**Last Updated:** 2026-05-13
+
+---
+
+## Current Implementation Mode
+
+**ORACLE is swarm-first (D019).** The project begins implementation at full-scale distributed architecture. PostgreSQL, NATS JetStream, LiteLLM Gateway, Docker worker pool, shared Neo4j, and shared Qdrant are all Phase 0/1 infrastructure. The previous v1-first assumption (single-machine, SQLite, no message queue) has been superseded.
+
+- **Active decisions:** D001-D014 (tech stack), D017 (GPU mutex), D018 (model stack), D019 (swarm-first architecture)
+- **Superseded:** D015 (SQLite), D016 (v1-first scope lock)
+- **See:** [DECISION_D019_SWARM_FIRST.md](DECISION_D019_SWARM_FIRST.md) for the full swarm-first plan with implementation tasks.
 
 ---
 
@@ -18,8 +28,8 @@
 
 **Rationale:**
 - LangGraph is built specifically for LLM agents
-- SQLite checkpointing provides perfect pause/resume semantics
-- No external service required (single file)
+- PostgreSQL checkpointing provides durable, concurrent-safe pause/resume semantics
+- Supports multiple concurrent investigations (row-level locking)
 - Typed state management with Pydantic
 - Conditional routing for complex workflows
 - Proven pattern for local agent systems
@@ -505,9 +515,23 @@
 
 **Date:** 2026-05-01  
 **Category:** Persistence  
-**Status:** ✅ Approved
+**Status:** ❌ Superseded by D019
 
-**Decision:** Use SQLite for LangGraph checkpoints and ingestion ledger.
+**Decision:** ~~Use SQLite for LangGraph checkpoints and ingestion ledger.~~
+
+**Superseded by:** [D019](DECISION_D019_SWARM_FIRST.md) -- ORACLE is swarm-first. PostgreSQL is the checkpointer and investigation ledger from day one. This decision remains as historical context.
+
+---
+
+### D001: Use LangGraph with Checkpointing
+
+**Date:** 2026-05-01  
+**Category:** Orchestration  
+**Status:** ✅ Approved (with modification)
+
+**Decision:** Use LangGraph with **PostgreSQL checkpointer** (`AsyncPostgresSaver`) for investigation orchestration and persistence.
+
+> **Updated by D019:** Originally specified SQLite (`AsyncSqliteSaver`). Swarm-first architecture uses PostgreSQL from day one for concurrent investigations and distributed access.
 
 **Rationale:**
 - Single file (easy to backup)
@@ -576,19 +600,11 @@
 
 ### PD003: Investigation Concurrency Strategy
 
-**Status:** ⏳ Pending  
+**Status:** ✅ Resolved by D019  
 **Category:** Orchestration  
 **Context:** Multiple investigations may run simultaneously.
 
-**Options:**
-1. **Single SQLite file:** All investigations share one checkpoint DB
-2. **Separate SQLite files:** One file per investigation
-3. **PostgreSQL:** Single database with separate tables
-4. **Queue investigations:** Run one at a time
-
-**Recommendation:** Option 2 (separate SQLite files) - avoids SQLite single-writer limitation
-
-**Decision Date:** During Phase 3 implementation
+**Resolution:** PostgreSQL from day one (D019). Row-level locking enables concurrent investigations. Option 3 (PostgreSQL) from the original options is now the active decision.
 
 ---
 
@@ -619,10 +635,10 @@
 **Original Proposal:** Use Temporal for durable execution.
 
 **Reason for Rejection:**
-- Significant operational overhead for single-machine setup
-- LangGraph SQLite checkpointing provides perfect pause/resume semantics
+- LangGraph checkpointing provides perfect pause/resume semantics
 - Temporal better suited for distributed cloud workflows
 - Additional service to manage
+- PostgreSQL (D019) provides the persistence layer; no need for Temporal
 
 **Alternative:** LangGraph with SQLite checkpointing
 
@@ -649,9 +665,11 @@
 
 **Date:** 2025-05-02  
 **Category:** Architecture  
-**Status:** ✅ Approved
+**Status:** ❌ Superseded by D019
 
-**Decision:** Implement v1 as single-machine deployment, v2 as swarm upgrade.
+**Decision:** ~~Implement v1 as single-machine deployment, v2 as swarm upgrade.~~
+
+**Superseded by:** [D019](DECISION_D019_SWARM_FIRST.md) — ORACLE is now swarm-first. PostgreSQL, NATS JetStream, LiteLLM Gateway, Docker worker pool, shared Neo4j, and shared Qdrant are all Phase 0/1 infrastructure. This decision remains as historical context.
 
 **Rationale:**
 - v1: SQLite checkpointing, direct function calls, no message queue
@@ -737,13 +755,30 @@
 
 ---
 
+### D019: Swarm-First Architecture (ACTIVE DECISION)
+
+**Date:** 2026-05-13  
+**Category:** Architecture  
+**Status:** ✅ Approved -- **THIS IS THE CURRENT IMPLEMENTATION MODE**  
+**Supersedes:** D016 (Scope Lock), D015 (SQLite), R002 (Temporal rationale)
+
+**Decision:** ORACLE is swarm-first. PostgreSQL, NATS JetStream, LiteLLM Gateway, Docker worker pool, shared Neo4j, and shared Qdrant are all Phase 0/1 infrastructure. No v1 detour.
+
+**Phase 0 Infrastructure:** PostgreSQL (checkpointing), NATS JetStream (task distribution), LiteLLM Gateway (multi-model routing), shared Neo4j, shared Qdrant
+**Phase 1 Integration:** Docker worker image, NATS stream expansion, coordinator refactor, worker loop
+**Phase 2 Scaling:** Multi-worker concurrent ingestion, concurrent investigation validation
+
+Full details in [DECISION_D019_SWARM_FIRST.md](DECISION_D019_SWARM_FIRST.md).
+
+---
+
 ### D018: Model Stack Finalization
 
 **Date:** 2025-05-02  
 **Category:** Model Selection  
 **Status:** ✅ Approved
 
-**Decision:** Finalize model stack with GLiNER2, jina-embeddings-v5, and free API providers.
+**Decision:** Finalize model stack with GLiNER2, jina-embeddings-v5, and multi-provider API routing via LiteLLM.
 
 **Embedding Model:**
 - **Primary:** `jinaai/jina-embeddings-v5-text-small`

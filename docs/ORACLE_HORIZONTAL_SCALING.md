@@ -4,7 +4,7 @@
 
 This document details how ORACLE scales horizontally across multiple machines, enabling distributed processing of large corpora and long-running investigations. The strategy leverages NATS JetStream for task distribution, LiteLLM for model routing, and a worker pool architecture for parallel execution.
 
-**Note:** This document describes the v2 swarm architecture. For the v1 single-machine architecture, see [DECISION_D016_SCOPE_LOCK.md](DECISION_D016_SCOPE_LOCK.md).
+**Note:** This document describes the swarm architecture that ORACLE is building from day one (D019). The original single-machine v1 concept (D016) has been superseded.
 
 ---
 
