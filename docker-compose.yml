@@ -180,7 +180,7 @@ services:
       - "127.0.0.1:16334:6334"   # gRPC
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "sh -c 'echo > /dev/tcp/localhost/6333' 2>/dev/null || exit 1"]
+      test: ["CMD-SHELL", "bash -c 'echo >/dev/tcp/localhost/6333' 2>/dev/null || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 5

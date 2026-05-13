@@ -532,13 +532,11 @@ async def bench_entity_extraction() -> BenchmarkResult:
 
 async def bench_nats() -> BenchmarkResult:
     result = BenchmarkResult(name="nats", status="passed")
-    if not _check_port("localhost", 4222, timeout=3.0):
-        result.status = "skipped"
-        result.error = "NATS not reachable at localhost:4222"
-        return result
     try:
         import nats
-        nc = await nats.connect("nats://localhost:4222", connect_timeout=3.0)
+        # Try default auth token (docker-compose sets --auth with env var)
+        token = os.environ.get("NATS_AUTH_TOKEN", "nats_auth_token")
+        nc = await nats.connect(f"nats://{token}@localhost:4222", connect_timeout=3.0)
         monitor = ResourceMonitor()
         monitor.snapshot()
 

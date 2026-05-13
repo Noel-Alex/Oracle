@@ -1,0 +1,259 @@
+{
+  "metadata": {
+    "timestamp": "20260513_171728",
+    "total_duration_seconds": 127.07,
+    "system": {
+      "hostname": "fedora",
+      "cpu_model": "",
+      "cpu_count": 32,
+      "python_version": "3.12.13",
+      "platform": "Linux-7.0.4-100.fc43.x86_64-x86_64-with-glibc2.42",
+      "gpu_model": "N/A"
+    },
+    "benchmarks_run": 9,
+    "benchmarks_passed": 6,
+    "benchmarks_failed": 1,
+    "benchmarks_skipped": 2
+  },
+  "benchmarks": {
+    "parser": {
+      "status": "passed",
+      "duration_seconds": 0.002,
+      "metrics": {
+        "total_docs": 10,
+        "total_bytes": 29551,
+        "docs_per_sec": 6567.967428750391,
+        "bytes_per_sec": 19409000.54870028,
+        "peak_cpu_percent": 14.2,
+        "peak_ram_used_mb": 16994.55078125,
+        "peak_gpu_utilization": 0.0,
+        "peak_gpu_memory_used_mb": 0.0,
+        "disk_read_delta_mb": 63.00390625,
+        "disk_write_delta_mb": 26.46875
+      },
+      "error": null,
+      "thresholds_met": {
+        "min_docs_per_sec": true
+      }
+    },
+    "chunking": {
+      "status": "passed",
+      "duration_seconds": 0.005,
+      "metrics": {
+        "total_chars": 117000,
+        "total_chunks": 3,
+        "chars_per_sec": 23741343.396226414,
+        "chunks_per_sec": 608.7523947750362,
+        "per_size_chunks": {
+          "small": 1,
+          "medium": 1,
+          "large": 1
+        },
+        "peak_cpu_percent": 10.1,
+        "peak_ram_used_mb": 16960.52734375,
+        "peak_gpu_utilization": 0.0,
+        "peak_gpu_memory_used_mb": 0.0,
+        "disk_read_delta_mb": 0.0,
+        "disk_write_delta_mb": 0.0
+      },
+      "error": null,
+      "thresholds_met": {
+        "min_chars_per_sec": true,
+        "min_chunks_per_sec": true
+      }
+    },
+    "embedding": {
+      "status": "passed",
+      "duration_seconds": 0.18,
+      "metrics": {
+        "total_chunks": 20,
+        "chunks_per_sec": 111.4205488804295,
+        "batch_latency_ms": 179.50010299682617,
+        "embedding_dim": 1024,
+        "peak_cpu_percent": 10.3,
+        "peak_ram_used_mb": 16962.6875,
+        "peak_gpu_utilization": 0.0,
+        "peak_gpu_memory_used_mb": 0.0,
+        "disk_read_delta_mb": 2.4453125,
+        "disk_write_delta_mb": 0.23828125
+      },
+      "error": null,
+      "thresholds_met": {
+        "min_chunks_per_sec": true,
+        "max_batch_latency_ms": true
+      }
+    },
+    "entity_extraction": {
+      "status": "skipped",
+      "duration_seconds": 0.0,
+      "metrics": {
+        "service_unavailable": true
+      },
+      "error": "Service not available (timeout=3.0s)",
+      "thresholds_met": {}
+    },
+    "nats": {
+      "status": "skipped",
+      "duration_seconds": 0.0,
+      "metrics": {},
+      "error": "NATS benchmark error: nats: no servers available for connection",
+      "thresholds_met": {}
+    },
+    "postgresql": {
+      "status": "passed",
+      "duration_seconds": 0.142,
+      "metrics": {
+        "write_throughput_per_sec": 8938.542914256732,
+        "read_latency_ms": 0.8821487426757812,
+        "checkpoint_latency_ms": 85.30306816101074,
+        "num_writes": 500,
+        "rows_read": 50,
+        "peak_cpu_percent": 10.4,
+        "peak_ram_used_mb": 16413.015625,
+        "peak_gpu_utilization": 0.0,
+        "peak_gpu_memory_used_mb": 0.0,
+        "disk_read_delta_mb": 0.07421875,
+        "disk_write_delta_mb": 5.58984375
+      },
+      "error": null,
+      "thresholds_met": {
+        "max_checkpoint_latency_ms": true
+      }
+    },
+    "neo4j": {
+      "status": "passed",
+      "duration_seconds": 0.486,
+      "metrics": {
+        "write_throughput_per_sec": 208.23827006953184,
+        "query_latency_ms": 5.971431732177734,
+        "num_writes": 100,
+        "peak_cpu_percent": 11.3,
+        "peak_ram_used_mb": 16541.953125,
+        "peak_gpu_utilization": 0.0,
+        "peak_gpu_memory_used_mb": 0.0,
+        "disk_read_delta_mb": 0.00390625,
+        "disk_write_delta_mb": 13.47265625
+      },
+      "error": null,
+      "thresholds_met": {
+        "min_write_throughput_per_sec": true,
+        "max_query_latency_ms": true
+      }
+    },
+    "qdrant_write": {
+      "status": "passed",
+      "duration_seconds": 0.036,
+      "metrics": {
+        "total_vectors": 500,
+        "vectors_per_sec": 13976.727137011316,
+        "write_latency_ms": 35.77375411987305,
+        "peak_cpu_percent": 10.9,
+        "peak_ram_used_mb": 16571.078125,
+        "peak_gpu_utilization": 0.0,
+        "peak_gpu_memory_used_mb": 0.0,
+        "disk_read_delta_mb": 0.140625,
+        "disk_write_delta_mb": 0.4921875
+      },
+      "error": null,
+      "thresholds_met": {
+        "min_vectors_per_sec": true
+      }
+    },
+    "e2e_ingestion": {
+      "status": "failed",
+      "duration_seconds": 0.0,
+      "metrics": {},
+      "error": "E2E benchmark failed: Traceback (most recent call last):\n  File \"/home/nol/Documents/hermes-projects/oracle/benchmarks/benchmark_runner.py\", line 770, in bench_e2e\n    stats = await coordinator.run()\n                  ^^^^^^^^^^^^^^^^^^\n  File \"/home/nol/Documents/hermes-projects/oracle/oracle/ingestion/coordinator.py\", line 257, in __init__\n    self._parser = DocumentParser(\n                   ^^^^^^^^^^^^^^^\n  File \"/home/nol/Documents/hermes-projects/oracle/oracle/ingestion/parser.py\", line 264, in __init__\n    self._preload_docling_model()\n  File \"/home/nol/Documents/hermes-projects/oracle/oracle/ingestion/parser.py\", line 316, in _preload_docling_model\n    logger.info(\"docling_already_preloaded\")\n  File \"/home/nol/Documents/hermes-projects/oracle/.venv/lib/python3.12/site-packages/structlog/_native.py\", line 164, in meth\n    return self._proxy_to_logger(\n           ^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/nol/Documents/hermes-projects/oracle/.venv/lib/python3.12/site-packages/structlog/_base.py\", line 223, in _proxy_to_logger\n    return getattr(self._logger, method_name)(*args, **kw)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/nol/Documents/hermes-projects/oracle/.venv/lib/python3.12/site-packages/structlog/_output.py\", line 110, in msg\n    print(message, file=f, flush=True)\nBrokenPipeError: [Errno 32] Broken pipe\n",
+      "thresholds_met": {}
+    }
+  },
+  "resource_usage": {
+    "parser": {
+      "peak_cpu_percent": 14.2,
+      "peak_ram_used_mb": 16994.55078125,
+      "peak_gpu_utilization": 0.0,
+      "peak_gpu_memory_used_mb": 0.0,
+      "disk_read_delta_mb": 63.00390625,
+      "disk_write_delta_mb": 26.46875
+    },
+    "chunking": {
+      "peak_cpu_percent": 10.1,
+      "peak_ram_used_mb": 16960.52734375,
+      "peak_gpu_utilization": 0.0,
+      "peak_gpu_memory_used_mb": 0.0,
+      "disk_read_delta_mb": 0.0,
+      "disk_write_delta_mb": 0.0
+    },
+    "embedding": {
+      "peak_cpu_percent": 10.3,
+      "peak_ram_used_mb": 16962.6875,
+      "peak_gpu_utilization": 0.0,
+      "peak_gpu_memory_used_mb": 0.0,
+      "disk_read_delta_mb": 2.4453125,
+      "disk_write_delta_mb": 0.23828125
+    },
+    "postgresql": {
+      "peak_cpu_percent": 10.4,
+      "peak_ram_used_mb": 16413.015625,
+      "peak_gpu_utilization": 0.0,
+      "peak_gpu_memory_used_mb": 0.0,
+      "disk_read_delta_mb": 0.07421875,
+      "disk_write_delta_mb": 5.58984375
+    },
+    "neo4j": {
+      "peak_cpu_percent": 11.3,
+      "peak_ram_used_mb": 16541.953125,
+      "peak_gpu_utilization": 0.0,
+      "peak_gpu_memory_used_mb": 0.0,
+      "disk_read_delta_mb": 0.00390625,
+      "disk_write_delta_mb": 13.47265625
+    },
+    "qdrant_write": {
+      "peak_cpu_percent": 10.9,
+      "peak_ram_used_mb": 16571.078125,
+      "peak_gpu_utilization": 0.0,
+      "peak_gpu_memory_used_mb": 0.0,
+      "disk_read_delta_mb": 0.140625,
+      "disk_write_delta_mb": 0.4921875
+    }
+  },
+  "thresholds": {
+    "parser": {
+      "min_docs_per_sec": 10,
+      "description": "Parser: 10+ docs/sec for text, 5+ for PDF/DOCX"
+    },
+    "chunking": {
+      "min_chars_per_sec": 1000000,
+      "min_chunks_per_sec": 500,
+      "description": "Chunking: 1M+ chars/sec, 500+ chunks/sec"
+    },
+    "embedding": {
+      "min_chunks_per_sec": 100,
+      "max_batch_latency_ms": 5000,
+      "description": "Embedding: 100+ chunks/sec, batch < 5s"
+    },
+    "entity_extraction": {
+      "min_chunks_per_sec": 50,
+      "min_entities_per_sec": 200,
+      "description": "Entity extraction: 50+ chunks/sec, 200+ entities/sec"
+    },
+    "nats": {
+      "max_publish_latency_ms": 10,
+      "min_messages_per_sec": 1000,
+      "description": "NATS: <10ms publish latency, 1000+ msgs/sec"
+    },
+    "postgresql": {
+      "max_checkpoint_latency_ms": 1000,
+      "description": "PostgreSQL checkpoint < 1s"
+    },
+    "neo4j": {
+      "min_write_throughput_per_sec": 100,
+      "max_query_latency_ms": 500,
+      "description": "Neo4j: 100+ writes/sec, query < 500ms"
+    },
+    "qdrant_write": {
+      "min_vectors_per_sec": 500,
+      "description": "Qdrant: 500+ vectors/sec"
+    }
+  }
+}
