@@ -103,6 +103,8 @@ services:
       - QDRANT__SERVICE__GRPC_PORT=6334
       - QDRANT__SERVICE__HTTP_PORT=6333
       - QDRANT__LOG_LEVEL=INFO
+      - QDRANT__STORAGE__WAL__CAPACITY_MB=256  # Increased from 32MB to 256MB to prevent WAL rollover
+      - QDRANT__STORAGE__WAL__SEGMENTS_AHEAD=2  # Pre-allocate WAL segments to reduce rollover
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:6333/healthz"]
