@@ -159,11 +159,11 @@ git status
 2. Check off every TODO.md item for this phase
 3. Run unit tests → record pass/fail
 4. Run integration tests → record pass/fail
-5. Run E2E test → no regressions
+5. Run E2E regression gate → python tests/test_complete_e2e.py → PASS required
 6. Run benchmarks (if hot paths) → ops/sec, latency, memory
 7. Scan: dead code, backups, duplicates, TODOs, commented blocks → fix/delete
 8. git commit → record SHA
-9. Write reports/phase-N-report.md
+9. Write reports/phase-N-report.md (include E2E results section)
 10. Append to urgent_tasks.md (never delete history)
 11. Update TODO.md checkboxes + completion log
 12. Kanban handoff with required metadata
