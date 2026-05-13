@@ -583,6 +583,18 @@ class EmbeddingWorker:
                 
                 embedding_time = time.time() - start_time
                 
+                # Truncate embedding to 256 dimensions (Matryoshka model)
+                # jinaai/jina-embeddings-v5-text-small-retrieval supports truncation
+                # MUST renormalize after truncation for correct cosine similarity
+                truncated_embedding = embedding[:256]
+                # Renormalize to unit length
+                norm = sum(x**2 for x in truncated_embedding) ** 0.5
+                if norm > 0:
+                    normalized_embedding = [x / norm for x in truncated_embedding]
+                else:
+                    normalized_embedding = truncated_embedding
+                embedding = normalized_embedding
+                
                 # Write to Qdrant
                 qdrant_start = time.time()
                 qdrant_success = False
