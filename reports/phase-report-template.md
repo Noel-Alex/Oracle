@@ -1,85 +1,101 @@
-# Phase N — [Title] — YYYY-MM-DD
+# Phase N-Report — {Phase Name}
+
+**Status:** {Complete | Partial}  
+**Date:** YYYY-MM-DD  
+**Worker:** {profile name}  
+**Commit:** {git SHA}
+
+---
 
 ## Summary
 
-One-paragraph description of what this phase accomplished.
+One paragraph: what was done, key metrics, what changed.
 
-## Files Created/Modified
+## Files Changed
 
-### Modified
-- `path/to/file.py` — description of change
+| File | Action | Description |
+|------|--------|-------------|
+| `path/to/file.py` | modified | ... |
+| `path/to/file.py` | created | ... |
+| `path/to/file.py` | deleted | ... |
 
-### Created
-- `path/to/file.py` — description of new file
+## TODO.md Updates
 
-### Deleted
-- `path/to/file.py` — reason for deletion
+List each checkbox changed and its new status:
+- [x] ... (was [ ])
+- [x] ... (was [~])
 
-## Services Added/Configured
+## Unit Tests
 
-| Service | Image/Version | Port | Status |
-|---------|--------------|------|--------|
-| Name | image:tag | 8080 | Running / Added |
+```
+pytest tests/ -v --ignore=tests/test_complete_e2e.py --ignore=tests/test_comprehensive_throughput.py
+```
 
-## Tests & Outcomes
+- **tests_run:** N
+- **tests_passed:** N
+- **tests_failed:** N
+- **Coverage:** X% (on changed modules)
 
-### Unit Tests
-| Metric | Value |
-|--------|-------|
-| Tests run | N |
-| Tests passed | N |
-| Coverage | NN% |
-| Execution time | Ns |
+## Integration Tests
 
-### Integration Tests
-| Test | Status | Notes |
-|------|--------|-------|
-| Service connection | Pass/Fail | |
-| Data round-trip | Pass/Fail | |
-| Error handling | Pass/Fail | |
+```
+pytest tests/ -v -m integration
+```
 
-### E2E Test
-| Metric | Before This Phase | After This Phase |
-|--------|-------------------|------------------|
-| Documents processed | N | N |
-| Vectors stored | N/N (XX%) | N/N (XX%) |
-| Error rate | X% | X% |
-| Execution time | Xs | Xs |
+- **tests_run:** N
+- **tests_passed:** N
+- **Services verified:** Qdrant, Neo4j, NATS, PostgreSQL
 
-## Benchmarks (if applicable)
+## E2E Regression Gate Results
 
-| Operation | Ops/Sec | Latency/Item | Memory | Batch Size |
-|-----------|---------|-------------|--------|------------|
-| Parsing | N | Xms | XMB | N |
-| Chunking | N | Xms | XMB | N |
-| Embedding | N | Xms | XMB | N |
-| Entity extraction | N | Xms | XMB | N |
-| Vector write | N | Xms | XMB | N |
+```
+python tests/test_complete_e2e.py
+```
 
-### Performance Claims (if applicable)
-- Before: X ops/sec → After: Y ops/sec (Z% improvement)
-- [Include profiling methodology and reproduce steps]
+- **Overall:** PASS / FAIL
+- **Elapsed:** X.Xs
+- **Elapsed:** X.Xs
+- **Documents processed:** N
+- **Vectors stored:** N
+- **Error rate:** X%
 
-## Deviations from Previous Work
+### Stage Breakdown
 
-If this phase fixes or changes something from a prior investigation:
-- **Previous hypothesis:** What was thought before
-- **Actual root cause:** What was found
-- **Fix:** What was changed
+| Stage | Status | Key Metrics |
+|-------|--------|-------------|
+| File discovery | passed | N files |
+| Document parsing | passed | 0 dropped |
+| Semantic chunking | passed | N chunks, 0 duplicates |
+| Entity extraction | passed | N entities |
+| Embedding + Qdrant | passed | N vectors stored |
+| Graph write | skipped | not wired yet |
+| Report/provenance | skipped | not wired yet |
 
-## Known Limitations
+### Result File
 
-- Item 1
-- Item 2
+Machine-readable results at: `tests/e2e_results.json`
+
+## Throughput Benchmarks
+
+| Metric | Before | After | Change |
+|--------|--------|-------|--------|
+| Ops/sec | — | — | — |
+| Latency (p50) | — | — | — |
+| Memory (peak) | — | — | — |
+
+## Codebase Hygiene
+
+- [ ] No dead backup files
+- [ ] No commented-out code blocks
+- [ ] No unresolved TODOs (all tracked in TODO.md)
+- [ ] No duplicate modules
+- [ ] All imports resolve
+- [ ] git status clean
+
+## Known Limitations / Residual Risk
+
+- ... (things to watch for, edge cases, deferred items)
 
 ## Decisions Made
 
-- Decision 1 and rationale
-- Decision 2 and rationale
-
-## Commit
-
-```
-Commit: <git-sha>
-Message: "phaseN: brief-description"
-```
+- ... (key technical choices and rationale)

@@ -387,6 +387,7 @@
 
 0. Read `docs/ENGINEERING_DEFINITION_OF_DONE.md` before starting any implementation. All tasks MUST satisfy its criteria. Every handoff must include required metadata fields (changed_files, tests_run, commit_hash, residual_risk, etc.).
 0b. Before marking any phase complete, follow `docs/PHASE_COMPLETION_PROTOCOL.md` exactly — all 12 steps in order. Never skip steps.
+0c. After every pipeline-affecting change: run the E2E regression gate (`python tests/test_complete_e2e.py`). The gate MUST pass before committing. Failure diagnostics are in `tests/e2e_results.json`. See `docs/E2E_REGRESSION_GATE.md` for criteria.
 1. After every task: git add, commit with clear message, merge to main
 2. After every phase: run full E2E test, verify no regressions
 3. Regularly: scan for dead files, backup files, debug artifacts — delete them

@@ -45,12 +45,18 @@ Every phase must satisfy this protocol before being marked complete. Workers fol
 
 ---
 
-## Step 5: Run E2E Test
+## Step 5: Run E2E Regression Gate
 
-- [ ] `pytest tests/test_complete_e2e.py -v` (or current E2E test file)
+- [ ] `python tests/test_complete_e2e.py` (or `pytest tests/test_complete_e2e.py -v`)
 - [ ] Pipeline runs end-to-end with test corpus.
-- [ ] No regressions vs. previous E2E baseline.
-- [ ] Record: vectors stored, documents processed, error rate.
+- [ ] **Overall: PASS** — every stage passes its gate.
+- [ ] **No dropped documents:** `documents_parsed == documents_discovered`
+- [ ] **No duplicate chunks:** `duplicate_chunks == 0`
+- [ ] **Correct vector count:** `vectors_in_qdrant > 0` and `vector_count_matches`
+- [ ] Record: files processed, chunks created, vectors stored, elapsed time.
+- [ ] Result file at `tests/e2e_results.json` (machine-readable, for downstream workers).
+
+If the gate fails: do NOT proceed. Read `tests/e2e_results.json` failure_details, fix the root cause, and re-run. See `docs/E2E_REGRESSION_GATE.md` for full criteria and debugging guidance.
 
 ---
 
