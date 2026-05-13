@@ -5,13 +5,14 @@
 #   tei-emb    — Text Embeddings Inference (jina-embeddings-v5)
 #   gliner     — GLiNER2 Entity Extraction (GPU)
 #   qdrant     — Vector database
+#   nats       — NATS JetStream message bus (reliable delivery layer)
 #
 # Usage:
 #   docker compose up -d                # start all
 #   docker compose up -d gliner         # start GLiNER only
 #   docker compose logs -f gliner       # follow logs
 #   docker compose down                 # stop all
-
+#
 version: "3.9"
 
 services:
@@ -90,9 +91,10 @@ services:
   # -----------------------------------------------------------------------
   # Qdrant Vector Database
   # Stores embeddings with metadata for similarity search
+  # Using v1.13.2 with optimized configuration to prevent data loss
   # -----------------------------------------------------------------------
   qdrant:
-    image: qdrant/qdrant:v1.12.0
+    image: qdrant/qdrant:v1.13.2
     container_name: oracle-qdrant
     volumes:
       - qdrant_storage:/qdrant/storage
@@ -102,12 +104,39 @@ services:
     environment:
       - QDRANT__SERVICE__GRPC_PORT=6334
       - QDRANT__SERVICE__HTTP_PORT=6333
-      - QDRANT__LOG_LEVEL=INFO
-      - QDRANT__STORAGE__WAL__CAPACITY_MB=256  # Increased from 32MB to 256MB to prevent WAL rollover
-      - QDRANT__STORAGE__WAL__SEGMENTS_AHEAD=2  # Pre-allocate WAL segments to reduce rollover
+      - QDRANT__LOG_LEVEL=DEBUG
+      - QDRANT__STORAGE__WAL__CAPACITY_MB=1024  # Increased to 1GB to prevent WAL rollover
+      - QDRANT__STORAGE__WAL__SEGMENTS_AHEAD=4  # Pre-allocate more WAL segments
+      - QDRANT__STORAGE__PERFORMANCE__MAX_OPTIMIZATION_THREADS=2  # Limit optimization threads
+      - QDRANT__SERVICE__MAX_REQUEST_SIZE_MB=32  # Allow larger requests
+      - QDRANT__SERVICE__MAX_WORKERS=0  # Auto-detect workers
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:6333/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # -----------------------------------------------------------------------
+  # NATS JetStream
+  # High-performance message bus for reliable vector ingestion
+  # Provides persistent message streams with exactly-once delivery guarantees
+  # -----------------------------------------------------------------------
+  nats:
+    image: nats:2.10-alpine
+    container_name: oracle-nats
+    command:
+      - "--js"
+      - "--store_dir=/data/nats"
+      - "--http_port=8222"
+    volumes:
+      - nats_data:/data
+    ports:
+      - "4222:4222"   # Client connections
+      - "8222:8222"   # Monitoring
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8222/healthz"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -117,3 +146,4 @@ volumes:
   gliner_cache:
   gliner_data:
   qdrant_storage:
+  nats_data:

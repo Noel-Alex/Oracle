@@ -53,6 +53,13 @@ dmypy.json
 # Logs
 *.log
 logs/
+
+# ORACLE runtime data
+oracle/oracle_data/
+oracle_data/
+
+# ChromaDB test data
+chroma_data/
 *.log.*
 
 # Test outputs
