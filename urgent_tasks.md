@@ -2094,3 +2094,41 @@ Phase 9 — STATUS: IN PROGRESS — 2026-05-13
 - Merge to main branch
 
 Phase 9 — STATUS: IN PROGRESS - ROOT CAUSE FOUND AND FIXED — 2026-05-13
+
+## Phase 9 — Data Loss Resolution — 2026-05-13 (CONTINUED)
+
+### Investigation Update (2026-05-13 12:10)
+
+**Current Status:**
+- ✅ Fix implemented for embed() method (truncation 1024->256 dimensions)
+- ✅ Fix implemented for embed_batch() method (truncation already present)
+- ✅ Minimal E2E test PASSED (1/1 vectors stored)
+- ✅ Isolated batch write tests PASSED (100/100 vectors stored with single and multi-worker)
+- ❌ Complete E2E test FAILED (702/2948 vectors stored - 76% data loss)
+
+**Key Findings:**
+1. All isolated tests show 100% data integrity
+2. Complete E2E test shows consistent 76% data loss
+3. No errors in Qdrant logs - all batch writes report success
+4. No duplicate chunk IDs or point IDs
+5. Points distributed across multiple files (not specific to certain files)
+6. Test creates metadata for all chunks (lines 320-327 in test_complete_e2e.py)
+
+**Hypothesis:**
+The issue may be related to how the complete E2E test is calling the batch write or how the chunks are being prepared. The embed_batch() method checks `if metadata is not None:` before creating points, but creates EmbeddingResult objects for all chunks. This could cause a mismatch between reported success and actual storage.
+
+**Next Steps:**
+- [ ] Add detailed logging to embed_batch() to track metadata availability
+- [ ] Verify that all chunks in complete E2E test have metadata
+- [ ] Check if there's a timing issue with large batch operations
+- [ ] Investigate if Qdrant WAL is being overwhelmed by large batch writes
+- [ ] Test with smaller batch sizes in complete E2E test
+- [ ] Check if there's a memory issue with processing 2948 chunks
+
+**Test Results Summary:**
+- Minimal E2E test: ✅ PASSED (1/1 vectors stored)
+- Isolated batch write (single worker): ✅ PASSED (100/100 vectors stored)
+- Isolated batch write (4 workers): ✅ PASSED (100/100 vectors stored)
+- Complete E2E test: ❌ FAILED (702/2948 vectors stored)
+
+Phase 9 — STATUS: IN PROGRESS - INVESTIGATING BATCH WRITE ISSUE — 2026-05-13
