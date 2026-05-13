@@ -113,14 +113,47 @@ from oracle.ingestion.vector_store import (
 
 # --- Shared library modules ---
 from oracle.ingestion.nats_bus import (
+    OracleNATSBus as _LegacyOracleNATSBus,
+    NatsConfig as _LegacyNatsConfig,
+    TaskMessage as _LegacyTaskMessage,
+    ResultMessage as _LegacyResultMessage,
+    AgentMessage as _LegacyAgentMessage,
+    EmbeddingPoint,
+    load_nats_config as _legacy_load_nats_config,
+)
+
+# Re-export nats_protocol types (new canonical protocol)
+from oracle.ingestion.nats_protocol import (
     OracleNATSBus,
     NatsConfig,
     TaskMessage,
     ResultMessage,
     AgentMessage,
-    EmbeddingPoint,
+    TaskCommandMessage,
+    TaskResultMessage,
+    AgentHeartbeatMessage,
+    InvestigationLifecycleMessage,
     load_nats_config,
+    # Stream constants
+    STREAM_DEFS,
+    STREAM_INGESTION,
+    STREAM_EXTRACTION,
+    STREAM_EMBEDDING,
+    STREAM_GRAPH_WRITES,
+    STREAM_INVESTIGATION,
+    STREAM_RESULTS,
+    DLQ_SUFFIX,
+    # Enums
+    TaskStatus,
+    TaskAction,
+    InvestigationAction,
+    MessageType,
+    # Validation
+    validate_message,
+    # Backward compat
+    EmbeddingBus,
 )
+
 
 from oracle.ingestion.cache_manager import (
     CacheManager,
@@ -249,14 +282,33 @@ __all__ = [
     "VectorStoreProgress",
     "VectorStoreStats",
     "AsyncVectorStorePool",
-    # NATS bus
+    # NATS bus (nats_protocol — canonical)
     "OracleNATSBus",
     "NatsConfig",
     "TaskMessage",
     "ResultMessage",
     "AgentMessage",
+    "TaskCommandMessage",
+    "TaskResultMessage",
+    "AgentHeartbeatMessage",
+    "InvestigationLifecycleMessage",
     "EmbeddingPoint",
     "load_nats_config",
+    # NATS stream/constants
+    "STREAM_DEFS",
+    "STREAM_INGESTION",
+    "STREAM_EXTRACTION",
+    "STREAM_EMBEDDING",
+    "STREAM_GRAPH_WRITES",
+    "STREAM_INVESTIGATION",
+    "STREAM_RESULTS",
+    "DLQ_SUFFIX",
+    "TaskStatus",
+    "TaskAction",
+    "InvestigationAction",
+    "MessageType",
+    "validate_message",
+    "EmbeddingBus",
     # Cache
     "CacheManager",
     "CacheEntry",
