@@ -1,0 +1,58 @@
+{
+  "overall": "PASS",
+  "skipped_litellm": true,
+  "passed": [
+    "docker_compose_services",
+    "postgresql",
+    "qdrant",
+    "neo4j",
+    "nats_jetstream",
+    "configuration_loading",
+    "file_discovery",
+    "document_parsing",
+    "semantic_chunking",
+    "entity_extraction",
+    "embedding_and_vector_store",
+    "smoke_parser_throughput",
+    "smoke_chunker_throughput",
+    "smoke_entity_throughput",
+    "smoke_embedding_throughput",
+    "qdrant_detailed"
+  ],
+  "failed": [],
+  "skipped": [
+    "litellm_excluded"
+  ],
+  "throughput": {
+    "parser": {
+      "files_parsed": 5,
+      "total_chars": 5178210,
+      "elapsed_seconds": 0.02,
+      "chars_per_second": 258760974.9
+    },
+    "chunker": {
+      "chunks_created": 1,
+      "text_length_chars": 18900,
+      "elapsed_seconds": 0.002,
+      "chars_per_second": 9996339.9
+    },
+    "entity_extraction": {
+      "chunks_processed": 20,
+      "entities_extracted": 0,
+      "elapsed_seconds": 0.001,
+      "chunks_per_second": 23351.7
+    },
+    "embedding": {
+      "chunks_embedded": 50,
+      "elapsed_seconds": 0.177,
+      "chunks_per_second": 282.2
+    },
+    "qdrant_detailed": {
+      "collection_created": true,
+      "vectors_written": 10,
+      "search_returned": 3,
+      "scroll_returned": 5
+    }
+  },
+  "elapsed_seconds": 1.63
+}
