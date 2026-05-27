@@ -1,0 +1,170 @@
+{
+  "results": [
+    {
+      "batch": 256,
+      "conc": 40,
+      "items": 1372,
+      "duration": 2.101055303006433,
+      "success": 92,
+      "fail": 5,
+      "items_per_sec": 43.78751947573953,
+      "gpu_util": 100.0,
+      "vram": 2759.0
+    },
+    {
+      "batch": 256,
+      "conc": 48,
+      "items": 1372,
+      "duration": 7.986474910983816,
+      "success": 256,
+      "fail": 5,
+      "items_per_sec": 32.054191974975424,
+      "gpu_util": 54.0,
+      "vram": 2759.0
+    },
+    {
+      "batch": 256,
+      "conc": 56,
+      "items": 1372,
+      "duration": 1.9448237440083176,
+      "success": 92,
+      "fail": 5,
+      "items_per_sec": 47.305057994811555,
+      "gpu_util": 99.0,
+      "vram": 2759.0
+    },
+    {
+      "batch": 256,
+      "conc": 64,
+      "items": 1372,
+      "duration": 0.05210050102323294,
+      "success": 0,
+      "fail": 6,
+      "items_per_sec": 0.0,
+      "gpu_util": 53.0,
+      "vram": 2759.0
+    },
+    {
+      "batch": 256,
+      "conc": 80,
+      "items": 1372,
+      "duration": 7.686352472985163,
+      "success": 256,
+      "fail": 5,
+      "items_per_sec": 33.305784622777885,
+      "gpu_util": 100.0,
+      "vram": 2759.0
+    },
+    {
+      "batch": 256,
+      "conc": 96,
+      "items": 1372,
+      "duration": 7.08665921993088,
+      "success": 256,
+      "fail": 5,
+      "items_per_sec": 36.124214817612874,
+      "gpu_util": 100.0,
+      "vram": 2759.0
+    },
+    {
+      "batch": 256,
+      "conc": 128,
+      "items": 1372,
+      "duration": 1.9502456770278513,
+      "success": 92,
+      "fail": 5,
+      "items_per_sec": 47.17354386869186,
+      "gpu_util": 100.0,
+      "vram": 2759.0
+    },
+    {
+      "batch": 512,
+      "conc": 32,
+      "items": 1372,
+      "duration": 0.05019499803893268,
+      "success": 0,
+      "fail": 3,
+      "items_per_sec": 0.0,
+      "gpu_util": 100.0,
+      "vram": 2759.0
+    },
+    {
+      "batch": 512,
+      "conc": 40,
+      "items": 1372,
+      "duration": 0.04906983103137463,
+      "success": 0,
+      "fail": 3,
+      "items_per_sec": 0.0,
+      "gpu_util": 0.0,
+      "vram": 2759.0
+    },
+    {
+      "batch": 512,
+      "conc": 48,
+      "items": 1372,
+      "duration": 0.048982178093865514,
+      "success": 0,
+      "fail": 3,
+      "items_per_sec": 0.0,
+      "gpu_util": 0.0,
+      "vram": 2759.0
+    },
+    {
+      "batch": 512,
+      "conc": 56,
+      "items": 1372,
+      "duration": 0.03975514497142285,
+      "success": 0,
+      "fail": 3,
+      "items_per_sec": 0.0,
+      "gpu_util": 0.0,
+      "vram": 2759.0
+    },
+    {
+      "batch": 512,
+      "conc": 64,
+      "items": 1372,
+      "duration": 0.0378825900843367,
+      "success": 0,
+      "fail": 3,
+      "items_per_sec": 0.0,
+      "gpu_util": 0.0,
+      "vram": 2759.0
+    },
+    {
+      "batch": 512,
+      "conc": 80,
+      "items": 1372,
+      "duration": 0.040187258971855044,
+      "success": 0,
+      "fail": 3,
+      "items_per_sec": 0.0,
+      "gpu_util": 0.0,
+      "vram": 2759.0
+    },
+    {
+      "batch": 512,
+      "conc": 96,
+      "items": 1372,
+      "duration": 0.03634087194222957,
+      "success": 0,
+      "fail": 3,
+      "items_per_sec": 0.0,
+      "gpu_util": 0.0,
+      "vram": 2759.0
+    },
+    {
+      "batch": 512,
+      "conc": 128,
+      "items": 1372,
+      "duration": 0.03778938902541995,
+      "success": 0,
+      "fail": 3,
+      "items_per_sec": 0.0,
+      "gpu_util": 0.0,
+      "vram": 2759.0
+    }
+  ],
+  "best": null
+}

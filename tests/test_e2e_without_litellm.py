@@ -322,7 +322,7 @@ async def measure_embedding_throughput(report: E2EReportBuilder) -> None:
         report.add(TestResult("smoke_embedding_throughput", Status.FAILED, error=str(e)))
 
 
-async def test_qdrant_detailed(report: E2EReportBuilder) -> None:
+async def _test_qdrant_detailed(report: E2EReportBuilder) -> None:
     print("    -> Qdrant detailed test (collection create/write/search)...")
     try:
         import qdrant_client  # type: ignore[import-not-found]
@@ -588,7 +588,7 @@ async def run_e2e() -> E2EReportBuilder:
     await measure_chunker_throughput(report)
     await measure_entity_throughput(report)
     await measure_embedding_throughput(report)
-    await test_qdrant_detailed(report)
+    await _test_qdrant_detailed(report)
 
     # Write report
     REPORT_DIR.mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,31 @@
+2026-05-23 23:39:58 [info     ] performance_profiler_initialized
+2026-05-23 23:39:58 [info     ] semantic_chunker_initialized   chunk_overlap=64 chunk_size=512 max_chunks=50000 strategy=semantic
+2026-05-23 23:39:58 [info     ] chunking_document              document_id=bible_kjv strategy=semantic text_length=4332679
+2026-05-23 23:39:58 [info     ] document_chunked_successfully  chunk_count=1372 chunking_time_seconds=0.13745546340942383 document_id=bible_kjv
+Bible file: bible_kjv.txt
+Chars: 4,332,679
+Chunks: 1,372
+Batch size: 24
+GLiNER URL: http://127.0.0.1:8001
+TEI URL: http://127.0.0.1:7997/embed
+parse:
+  items=1 batches=1 extras=0
+  time=0.012s items/sec=83.40
+  chars/sec=361350574.15 avg_batch_latency_ms=0.00
+  p95_batch_latency_ms=0.00
+chunk:
+  items=1,372 batches=1 extras=0
+  time=0.141s items/sec=9759.88
+  chars/sec=30786651.89 avg_batch_latency_ms=0.00
+  p95_batch_latency_ms=0.00
+gliner_extract:
+  items=1,372 batches=58 entities=15,307
+  time=45.565s items/sec=30.11
+  chars/sec=94981.87 avg_batch_latency_ms=785.59
+  p95_batch_latency_ms=878.60
+tei_embed:
+  error=TEI batch failed after retries: Client error '424 Failed Dependency' for url 'http://127.0.0.1:7997/embed'
+For more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/424
+  time=0.532s attempted_items=1,372 batches=58
+Total duration: 46.304s
+Report: reports/bible_ingestion/bible_ingestion_rest_benchmark_20260523_181044.json

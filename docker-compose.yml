@@ -133,34 +133,66 @@ services:
     deploy:
       resources:
         limits:
-          memory: 1g
+          memory: 2g
 
   # -----------------------------------------------------------------------
   # Neo4j — Knowledge graph
   # Community edition (GDS plugin requires Enterprise — planned for later)
   # -----------------------------------------------------------------------
-  neo4j:
-    image: neo4j:5.23.0-community
-    container_name: oracle-neo4j
-    environment:
-      NEO4J_AUTH: "neo4j/${NEO4J_PASSWORD:-neo4j_secret}"
-      NEO4J_apoc_export_file_enabled: "true"
-      NEO4J_apoc_import_file_enabled: "true"
-      NEO4J_apoc_import_file_use__neo4j__config: "true"
-      NEO4J_db_transaction_timeout: "5m"
-    volumes:
-      - neo4j_data:/data
-      - neo4j_logs:/logs
+#  neo4j:
+#    image: neo4j:5.23.0-community
+#    container_name: oracle-neo4j
+#    environment:
+#      NEO4J_AUTH: "neo4j/${NEO4J_PASSWORD:-neo4j_secret}"
+#      NEO4J_apoc_export_file_enabled: "true"
+#      NEO4J_apoc_import_file_enabled: "true"
+#      NEO4J_apoc_import_file_use__neo4j__config: "true"
+#      NEO4J_db_transaction_timeout: "5m"
+#    volumes:
+#      - neo4j_data:/data
+#      - neo4j_logs:/logs
+#    ports:
+#      - "127.0.0.1:17474:7474"   # HTTP Browser
+#      - "127.0.0.1:17687:7687"   # Bolt protocol
+#      - "127.0.0.1:17687:7687"   # Bolt protocol
+#    restart: unless-stopped
+#    healthcheck:
+#      test: ["CMD-SHELL", "wget --spider -q http://localhost:7474 || exit 1"]
+#      interval: 30s
+#      timeout: 10s
+#      retries: 5
+#      start_period: 90s
+
+  falkordb:
+    image: falkordb/falkordb:latest
+    container_name: oracle-falkordb
     ports:
-      - "127.0.0.1:17474:7474"   # HTTP Browser
-      - "127.0.0.1:17687:7687"   # Bolt protocol
+      - "127.0.0.1:17379:6379"
+    volumes:
+      - falkordb_data:/data
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "wget --spider -q http://localhost:7474 || exit 1"]
-      interval: 30s
-      timeout: 10s
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
       retries: 5
-      start_period: 90s
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 4g
+
+  falkordb-browser:
+    image: falkordb/falkordb-browser:latest
+    container_name: oracle-falkordb-browser
+    ports:
+      - "127.0.0.1:13500:3000"
+    environment:
+      FALKORDB_URL: "redis://falkordb:6379"
+    depends_on:
+      falkordb:
+        condition: service_healthy
+    restart: unless-stopped
 
   # -----------------------------------------------------------------------
   # Qdrant — Vector database
@@ -219,9 +251,13 @@ services:
       - --dtype
       - float16
       - --max-client-batch-size
-      - "128"
+      - "256"
       - --max-concurrent-requests
-      - "32"
+      - "256"
+      - --max-batch-tokens
+      - "131072"
+      - --max-batch-requests
+      - "256"
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:80/health"]
@@ -247,9 +283,14 @@ services:
       NATS_AUTH_TOKEN: "${NATS_AUTH_TOKEN:-nats_auth_token}"
       ORACLE_QDRANT_URL: "http://qdrant:6333"
       ORACLE_TEI_URL: "http://tei-emb:80"
+      ORACLE_GLINER_URL: "http://gliner:8001"
       ORACLE_CAPABILITIES: "${ORACLE_CAPABILITIES:-parsing,embedding,extraction}"
       ORACLE_HEALTH_PORT: "8080"
       LITELLM_URL: "http://litellm:4000"
+      GRAPH_DATABASE_BACKEND: "${GRAPH_DATABASE_BACKEND:-falkordb}"
+      FALKORDB_HOST: "falkordb"
+      FALKORDB_PORT: "6379"
+      FALKORDB_PASSWORD: "${FALKORDB_PASSWORD:-}"
       NEO4J_URI: "bolt://neo4j:7687"
       NEO4J_PASSWORD: "${NEO4J_PASSWORD:-neo4j_secret}"
       QDRANT_URL: "http://qdrant:6333"
@@ -273,7 +314,7 @@ services:
         condition: service_healthy
       qdrant:
         condition: service_healthy
-      neo4j:
+      falkordb:
         condition: service_healthy
       postgres:
         condition: service_healthy
@@ -366,9 +407,11 @@ services:
       GLINER_PORT: 8001
       NVIDIA_VISIBLE_DEVICES: all
       HF_HOME: /cache
+      PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True"
     volumes:
       - gliner_cache:/cache
       - gliner_data:/data
+      - ./docker/gliner/server.py:/app/server.py
     ports:
       - "127.0.0.1:8001:8001"
     restart: unless-stopped
@@ -387,8 +430,9 @@ networks:
 volumes:
   postgres_data:
   nats_data:
-  neo4j_data:
-  neo4j_logs:
+#  neo4j_data:
+#  neo4j_logs:
+  falkordb_data:
   qdrant_storage:
   tei_data:
   gliner_cache:

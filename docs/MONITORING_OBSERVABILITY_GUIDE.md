@@ -1,6 +1,6 @@
 # ORACLE Monitoring and Observability Guide
 
-> This document defines the complete observability stack for the ORACLE distributed swarm system — metrics, structured logging, health endpoints, and dashboard setup.
+Here's everything about the observability stack — metrics, logging, health endpoints, and dashboard setup.
 
 ## Architecture Overview
 

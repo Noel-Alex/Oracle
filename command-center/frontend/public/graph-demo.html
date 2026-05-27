@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ORACLE — Graph Demo</title>
+<script src="https://unpkg.com/3d-force-graph@1.73"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #0d1117; color: #c9d1d9; font-family: -apple-system, 'Inter', sans-serif; }
+  #header { padding: 14px 20px; background: #161b22; border-bottom: 1px solid #30363d; display: flex; align-items: center; gap: 12px; }
+  #header h1 { font-size: 15px; font-weight: 600; color: #58a6ff; }
+  #header span { font-size: 12px; color: #8b949e; }
+  #container { width: 100vw; height: calc(100vh - 48px); }
+  #info { position: fixed; bottom: 12px; right: 12px; background: rgba(22,27,34,0.9); padding: 10px 14px; border-radius: 6px; font-size: 12px; color: #8b949e; border: 1px solid #30363d; max-width: 220px; }
+  #info strong { color: #c9d1d9; }
+  .badge { display: inline-block; padding: 1px 6px; font-size: 11px; border-radius: 10px; margin-right: 4px; color: white; }
+</style>
+</head>
+<body>
+
+<div id="header">
+  <h1>ORACLE Graph Demo</h1>
+  <span>3d-force-graph visualization &middot; click nodes to inspect</span>
+</div>
+
+<div id="container"></div>
+
+<div id="info"><strong>Tip:</strong> Scroll to zoom, drag to pan</div>
+
+<script>
+// Color palette matching Command Center
+const COLORS = {
+  entity: '#7c6aef',
+  document: '#fb7185',
+  claim: '#34d399',
+  investigation: '#fbbf24',
+  source: '#22d3ee',
+  inference: '#f472b6',
+  default: '#8b949e'
+};
+
+// Sample graph data demonstrating all node types
+const sampleGraph = {
+  nodes: [
+    { id: 'ent_001', label: 'Elon Musk', nodeType: 'entity', properties: { entity_type: 'PERSON', pagerank: 0.85 }},
+    { id: 'ent_002', label: 'Neural networks', nodeType: 'entity', properties: { entity_type: 'CONCEPT', pagerank: 0.42 }},
+    { id: 'ent_003', label: 'Stanford University', nodeType: 'entity', properties: { entity_type: 'ORG', pagerank: 0.38 }},
+    { id: 'doc_001', label: 'Attention Is All You Need', nodeType: 'document', properties: { file_type: 'pdf', ingested_at: '2026-04-15' }},
+    { id: 'doc_002', label: 'Deep Learning Survey', nodeType: 'document', properties: { file_type: 'pdf', ingested_at: '2026-04-20' }},
+    { id: 'claim_001', label: 'Transformers replaced RNNs for sequence tasks', nodeType: 'claim', properties: { confidence: 0.95, status: 'verified' }},
+    { id: 'claim_002', label: 'Self-attention computes global dependencies', nodeType: 'claim', properties: { confidence: 0.90, status: 'verified' }},
+    { id: 'src_001', label: 'arxiv.org/abs/1706.03762', nodeType: 'source', properties: { domain: 'arxiv.org' }},
+    { id: 'inv_001', label: 'Transformer Architecture Study', nodeType: 'investigation', properties: { status: 'active' }},
+    { id: 'inf_001', label: 'Multi-head attention', nodeType: 'inference', properties: { category: 'ARCHITECTURE' }},
+  ],
+  links: [
+    { source: 'ent_001', target: 'src_001', type: 'MENTIONED_IN', weight: 2, properties: { provenance: 'News article' }},
+    { source: 'doc_001', target: 'ent_002', type: 'MENTIONED_IN', weight: 3, properties: { source_doc: 'doc_001' }},
+    { source: 'doc_001', target: 'ent_003', type: 'MENTIONED_IN', weight: 1, properties: { source_doc: 'doc_001' }},
+    { source: 'claim_001', target: 'doc_001', type: 'SUPPORTS', weight: 2, properties: { provenance: 'Section 3', source_doc: 'doc_001' }},
+    { source: 'claim_002', target: 'doc_001', type: 'SUPPORTS', weight: 2.5, properties: { provenance: 'Section 3.1', source_doc: 'doc_001' }},
+    { source: 'inv_001', target: 'claim_001', type: 'PART_OF', weight: 1, properties: {}},
+    { source: 'inv_001', target: 'claim_002', type: 'PART_OF', weight: 1, properties: {}},
+    { source: 'inf_001', target: 'claim_001', type: 'DERIVED_FROM', weight: 2, properties: { provenance: 'Section 3.2.1' }},
+    { source: 'ent_002', target: 'inf_001', type: 'RELATES_TO', weight: 1.5, properties: {}},
+    { source: 'src_001', target: 'doc_001', type: 'CITED_BY', weight: 1, properties: {}},
+  ],
+  metadata: { filter: 'all', node_count: 10, edge_count: 10 }
+};
+
+// Build the graph
+const Graph = ForceGraph3D()
+  (document.getElementById('container'))
+  .graphData(sampleGraph)
+  .nodeVal(n => {
+    const base = { investigation: 8, document: 6, entity: 5, inference: 4, claim: 5, source: 3 };
+    return (base[n.nodeType] || 4) + (n.properties?.pagerank || 0) * 10;
+  })
+  .nodeRelSize(0.8)
+  .nodeAutoColorBy('nodeType')
+  .nodeColor(n => COLORS[n.nodeType] || COLORS.default)
+  .nodeLabel(n => {
+    let info = `${n.label} (${n.nodeType})`;
+    if (n.properties?.confidence != null) info += ` [conf: ${n.properties.confidence}]`;
+    if (n.properties?.pagerank != null) info += ` [PR: ${n.properties.pagerank.toFixed(2)}]`;
+    return info;
+  })
+  .linkWidth(l => Math.max(0.5, l.weight * 0.4))
+  .linkColor(() => 'rgba(124,106,239,0.25)')
+  .linkDirectionalParticles(2)
+  .linkDirectionalParticleWidth(1)
+  .linkDirectionalParticleColor(() => 'rgba(52,211,153,0.6)')
+  .linkDirectionalParticleSpeed(0.003)
+  .backgroundColor('#0d1117')
+  .d3AlphaDecay(0.02)
+  .d3VelocityDecay(0.35);
+</script>
+</body>
+</html>

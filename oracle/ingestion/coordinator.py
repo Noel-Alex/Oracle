@@ -113,7 +113,7 @@ class IngestionConfig:
     # Embedding config
     embedding_model: str = "jina-embeddings-v5-text-small"
     embedding_dim: int = 1024
-    embedding_batch_size: int = 128
+    embedding_batch_size: int = 32
     embedding_timeout: int = 300
     
     # Entity extraction config
@@ -252,6 +252,8 @@ class IngestionCoordinator:
             file_filter=FileFilter.ALL,
             max_files=config.discovery_max_files,
             max_depth=config.discovery_max_depth,
+            include_patterns=config.discovery_patterns,
+            exclude_patterns=config.discovery_exclude_patterns,
         )
         
         self._parser = DocumentParser(
@@ -643,23 +645,29 @@ class IngestionCoordinator:
         
         start_time = time.time()
         
+        import uuid
+        
         # Store vectors
         for i, (chunk, embedding) in enumerate(zip(self._chunks, self._embeddings)):
             if self._cancelled:
                 raise Exception("Ingestion cancelled")
             
             try:
+                point_uuid = str(uuid.uuid5(uuid.NAMESPACE_DNS, chunk.metadata.chunk_id))
                 point = VectorPoint(
-                    id=chunk.metadata.chunk_id,
+                    id=point_uuid,
                     vector=embedding.embedding,
                     payload={
                         "text": chunk.text,
                         "document_id": chunk.metadata.source_document,
                         "chunk_index": chunk.metadata.chunk_index,
+                        "chunk_id": chunk.metadata.chunk_id,
                         "entities": [e.to_dict() for e in self._entities if e.chunk_id == chunk.metadata.chunk_id],
                     },
                 )
                 result = await self._vector_store.store(point)
+                if not result.success:
+                    raise Exception(result.error or "Unknown vector storage error")
                 self._stats.vectors_stored += 1
             except Exception as e:
                 logger.error("vector_storage_failed", chunk_id=chunk.metadata.chunk_id, error=str(e))

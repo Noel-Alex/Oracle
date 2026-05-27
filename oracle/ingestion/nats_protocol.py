@@ -43,17 +43,19 @@ from nats.js.api import (
     RetentionPolicy, StorageType, DiscardPolicy, DeliverPolicy, AckPolicy,
 )
 
-logger = logging.getLogger(__name__)
+import structlog
+logger = structlog.get_logger()
 
 # ---------------------------------------------------------------------------
 # Protocol constants
 # ---------------------------------------------------------------------------
-STREAM_INGESTION = "oracle.ingestion"
-STREAM_EXTRACTION = "oracle.extraction"
-STREAM_EMBEDDING = "oracle.embedding"
-STREAM_GRAPH_WRITES = "oracle.graph_writes"
-STREAM_INVESTIGATION = "oracle.investigation"
-STREAM_RESULTS = "oracle.results"
+STREAM_INGESTION = "oracle_ingestion"
+STREAM_EXTRACTION = "oracle_extraction"
+STREAM_EMBEDDING = "oracle_embedding"
+STREAM_GRAPH_WRITES = "oracle_graph_writes"
+STREAM_INVESTIGATION = "oracle_investigation"
+STREAM_RESULTS = "oracle_results"
+STREAM_EXTRACTION_RESULTS = "oracle_extraction_results"
 
 # Every stream gets a companion DLQ
 DLQ_SUFFIX = "_DLQ"
@@ -114,7 +116,7 @@ class MessageType(str, Enum):
 STREAM_DEFS: Dict[str, Dict[str, Any]] = {
     # --- Task dispatch streams ---
     STREAM_INGESTION: {
-        "subjects": [f"{STREAM_INGESTION}.*"],
+        "subjects": ["oracle.tasks.ingestion", "oracle.tasks.ingestion.*"],
         "retention": RetentionPolicy.WORK_QUEUE,
         "storage": StorageType.FILE,
         "max_age": 30 * 24 * 60 * 60,
@@ -124,7 +126,7 @@ STREAM_DEFS: Dict[str, Dict[str, Any]] = {
         "replicas": 1,
     },
     STREAM_EXTRACTION: {
-        "subjects": [f"{STREAM_EXTRACTION}.*"],
+        "subjects": ["oracle.tasks.extraction", "oracle.tasks.extraction.*"],
         "retention": RetentionPolicy.WORK_QUEUE,
         "storage": StorageType.FILE,
         "max_age": 14 * 24 * 60 * 60,
@@ -134,7 +136,7 @@ STREAM_DEFS: Dict[str, Dict[str, Any]] = {
         "replicas": 1,
     },
     STREAM_EMBEDDING: {
-        "subjects": [f"{STREAM_EMBEDDING}.*"],
+        "subjects": ["oracle.tasks.embedding", "oracle.tasks.embedding.*"],
         "retention": RetentionPolicy.WORK_QUEUE,
         "storage": StorageType.FILE,
         "max_age": 14 * 24 * 60 * 60,
@@ -144,7 +146,7 @@ STREAM_DEFS: Dict[str, Dict[str, Any]] = {
         "replicas": 1,
     },
     STREAM_GRAPH_WRITES: {
-        "subjects": [f"{STREAM_GRAPH_WRITES}.*"],
+        "subjects": ["oracle.tasks.graph_writes", "oracle.tasks.graph_writes.*"],
         "retention": RetentionPolicy.WORK_QUEUE,
         "storage": StorageType.FILE,
         "max_age": 14 * 24 * 60 * 60,
@@ -154,7 +156,7 @@ STREAM_DEFS: Dict[str, Dict[str, Any]] = {
         "replicas": 1,
     },
     STREAM_INVESTIGATION: {
-        "subjects": [f"{STREAM_INVESTIGATION}.*"],
+        "subjects": ["oracle.investigation.>", "oracle.agents.>"],
         "retention": RetentionPolicy.WORK_QUEUE,
         "storage": StorageType.FILE,
         "max_age": 30 * 24 * 60 * 60,
@@ -164,7 +166,16 @@ STREAM_DEFS: Dict[str, Dict[str, Any]] = {
         "replicas": 1,
     },
     STREAM_RESULTS: {
-        "subjects": [f"{STREAM_RESULTS}.*"],
+        "subjects": ["oracle.results.*"],
+        "retention": RetentionPolicy.LIMITS,
+        "storage": StorageType.FILE,
+        "max_msgs": 1_000_000,
+        "max_age": 90 * 24 * 60 * 60,
+        "discard": DiscardPolicy.OLD,
+        "replicas": 1,
+    },
+    STREAM_EXTRACTION_RESULTS: {
+        "subjects": ["oracle.results.extraction.*"],
         "retention": RetentionPolicy.LIMITS,
         "storage": StorageType.FILE,
         "max_msgs": 1_000_000,
@@ -242,7 +253,7 @@ def load_nats_config(
         connect_timeout=float(env("CONNECT_TIMEOUT") or yaml_data.get("connect_timeout", 5.0)),
         reconnect_time_wait=float(env("RECONNECT_TIME_WAIT") or yaml_data.get("reconnect_time_wait", 2.0)),
         max_reconnect_attempts=int(env("MAX_RECONNECT_ATTEMPTS") or yaml_data.get("max_reconnect_attempts", 10)),
-        token=env("TOKEN") or yaml_data.get("token"),
+        token=env("TOKEN") or yaml_data.get("token") or os.environ.get("NATS_AUTH_TOKEN"),
         credentials=env("CREDENTIALS") or yaml_data.get("credentials"),
         max_deliver=int(env("MAX_DELIVER") or yaml_data.get("max_deliver", DEFAULT_MAX_DELIVER)),
         ack_wait=float(env("ACK_WAIT") or yaml_data.get("ack_wait", DEFAULT_ACK_WAIT)),
@@ -314,6 +325,8 @@ class TaskResultMessage:
         return json.dumps(asdict(self)).encode()
 
     def subject(self) -> str:
+        if self.metadata.get("capability") == "extraction" or self.metadata.get("source_stage") == "extract":
+            return f"oracle.results.extraction.{self.investigation_id}"
         return SUBJECT_RESULT.format(investigation_id=self.investigation_id)
 
 
@@ -547,12 +560,15 @@ class OracleNATSBus:
     # -- lifecycle -----------------------------------------------------------
 
     async def connect(self) -> "OracleNATSBus":
+        async def _on_closed():
+            self._closed.set()
+
         kw: Dict[str, Any] = {
             "servers": [self.cfg.url],
             "connect_timeout": self.cfg.connect_timeout,
             "reconnect_time_wait": self.cfg.reconnect_time_wait,
             "max_reconnect_attempts": self.cfg.max_reconnect_attempts,
-            "closed_cb": lambda: self._closed.set(),
+            "closed_cb": _on_closed,
         }
         if self.cfg.token:
             kw["token"] = self.cfg.token
@@ -585,7 +601,7 @@ class OracleNATSBus:
                         max_age=params.get("max_age", 0),
                         max_msgs=params.get("max_msgs", 0),
                         max_msg_size=params.get("max_msg_size", 0),
-                        discards=params.get("discard", DiscardPolicy.OLD),
+                        discard=params.get("discard", DiscardPolicy.OLD),
                         num_replicas=params.get("replicas", 1),
                     )
                     self._streams_created.append(sname)
@@ -608,9 +624,11 @@ class OracleNATSBus:
     # -- publishers ----------------------------------------------------------
 
     async def publish_task_command(
-        self, msg: TaskCommandMessage, timeout: float = 10.0,
+        self, msg: TaskCommandMessage | dict, timeout: float = 10.0,
     ) -> Optional[Any]:
         """Publish a task command. Returns the JetStream ack or None."""
+        if isinstance(msg, dict):
+            msg = TaskCommandMessage.from_json(msg)
         try:
             ack = await self.js.publish(
                 subject=msg.subject(),
@@ -626,8 +644,10 @@ class OracleNATSBus:
             return None
 
     async def publish_task_result(
-        self, msg: TaskResultMessage, timeout: float = 10.0,
+        self, msg: TaskResultMessage | dict, timeout: float = 10.0,
     ) -> Optional[Any]:
+        if isinstance(msg, dict):
+            msg = TaskResultMessage.from_json(msg)
         try:
             ack = await self.js.publish(
                 subject=msg.subject(),
@@ -688,14 +708,15 @@ class OracleNATSBus:
         md = max_deliver if max_deliver is not None else self.cfg.max_deliver
         aw = ack_wait if ack_wait is not None else self.cfg.ack_wait
 
+        qgroup = queue_group or f"{capability}-workers"
         sub = await self.js.subscribe(
             subject=subject,
             stream=next(
                 (s for s in STREAM_DEFS if s != STREAM_RESULTS and s.endswith(capability)),
                 "oracle.tasks",
             ),
-            durable=f"tasks-{capability}-{wid}",
-            queue_group=queue_group or f"{capability}-workers",
+            durable=qgroup,
+            queue=qgroup,
             deliver_policy=DeliverPolicy.ALL,
             ack_policy=AckPolicy.EXPLICIT,
             max_deliver=md,
@@ -785,6 +806,7 @@ __all__ = [
     "STREAM_GRAPH_WRITES",
     "STREAM_INVESTIGATION",
     "STREAM_RESULTS",
+    "STREAM_EXTRACTION_RESULTS",
     "DLQ_SUFFIX",
     # Enums
     "TaskStatus",

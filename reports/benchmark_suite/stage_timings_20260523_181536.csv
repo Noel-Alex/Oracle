@@ -1,0 +1,29 @@
+batch_size,stage,items_processed,duration_s,items_per_second,chars_per_second,avg_batch_latency_ms,p95_batch_latency_ms,success,error
+128,parse,1,0.0117,85.47,370319001.0,0.0,0.0,True,None
+128,chunk,1372,0.1034,13264.29,41840990.0,0.0,0.0,True,None
+128,gliner_extract,1372,0.8367,0.0,0.0,0.0,0.0,False,Server error '500 Internal Server Error' for url 'http://127.0.0.1:8001/extract'
+128,tei_embed,1372,10.0509,0.0,0.0,0.0,0.0,False,TEI batch failed after retries: Client error '429 Too Many Requests' for url 'ht
+16,parse,1,0.0104,95.78,414964715.0,0.0,0.0,True,None
+16,chunk,1372,0.1103,12441.19,39244605.0,0.0,0.0,True,None
+16,gliner_extract,1372,43.0648,31.86,100496.0,500.74,577.23,True,None
+16,tei_embed,1372,43.0157,31.9,100611.0,500.08,779.83,True,None
+24,parse,1,0.012,83.4,361350574.0,0.0,0.0,True,None
+24,chunk,1372,0.1406,9759.88,30786652.0,0.0,0.0,True,None
+24,gliner_extract,1372,45.565,30.11,94982.0,785.59,878.6,True,None
+24,tei_embed,1372,0.5319,0.0,0.0,0.0,0.0,False,TEI batch failed after retries: Client error '424 Failed Dependency' for url 'ht
+32,parse,1,0.0106,94.21,408168322.0,0.0,0.0,True,None
+32,chunk,1372,0.1283,10693.03,33730193.0,0.0,0.0,True,None
+32,gliner_extract,1372,44.3383,30.94,97610.0,1031.1,1176.29,True,None
+32,tei_embed,1372,45.3498,30.25,95433.0,1054.49,1471.51,True,None
+4,parse,1,0.0104,95.87,415355126.0,0.0,0.0,True,None
+4,chunk,1372,0.1128,12161.01,38360797.0,0.0,0.0,True,None
+4,gliner_extract,1372,45.0825,30.43,95998.0,131.43,178.19,True,None
+4,tei_embed,1372,41.5823,32.99,104079.0,121.21,223.22,True,None
+64,parse,1,0.012,83.48,361674867.0,0.0,0.0,True,None
+64,chunk,1372,0.1434,9564.57,30170560.0,0.0,0.0,True,None
+64,gliner_extract,1372,0.4774,0.0,0.0,0.0,0.0,False,Server error '500 Internal Server Error' for url 'http://127.0.0.1:8001/extract'
+64,tei_embed,1372,10.038,0.0,0.0,0.0,0.0,False,TEI batch failed after retries: Client error '429 Too Many Requests' for url 'ht
+8,parse,1,0.0103,96.63,418656859.0,0.0,0.0,True,None
+8,chunk,1372,0.1137,12062.53,38050150.0,0.0,0.0,True,None
+8,gliner_extract,1372,44.3254,30.95,97638.0,257.7,310.2,True,None
+8,tei_embed,1372,40.0913,34.22,107950.0,233.04,413.93,True,None

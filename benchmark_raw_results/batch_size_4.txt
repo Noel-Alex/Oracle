@@ -1,0 +1,32 @@
+2026-05-23 23:38:14 [info     ] performance_profiler_initialized
+2026-05-23 23:38:14 [info     ] semantic_chunker_initialized   chunk_overlap=64 chunk_size=512 max_chunks=50000 strategy=semantic
+2026-05-23 23:38:14 [info     ] chunking_document              document_id=bible_kjv strategy=semantic text_length=4332679
+2026-05-23 23:38:14 [info     ] document_chunked_successfully  chunk_count=1372 chunking_time_seconds=0.1104583740234375 document_id=bible_kjv
+Bible file: bible_kjv.txt
+Chars: 4,332,679
+Chunks: 1,372
+Batch size: 4
+GLiNER URL: http://127.0.0.1:8001
+TEI URL: http://127.0.0.1:7997/embed
+parse:
+  items=1 batches=1 extras=0
+  time=0.010s items/sec=95.87
+  chars/sec=415355126.13 avg_batch_latency_ms=0.00
+  p95_batch_latency_ms=0.00
+chunk:
+  items=1,372 batches=1 extras=0
+  time=0.113s items/sec=12161.01
+  chars/sec=38360796.98 avg_batch_latency_ms=0.00
+  p95_batch_latency_ms=0.00
+gliner_extract:
+  items=1,372 batches=343 entities=15,307
+  time=45.083s items/sec=30.43
+  chars/sec=95998.43 avg_batch_latency_ms=131.43
+  p95_batch_latency_ms=178.19
+tei_embed:
+  items=1,372 batches=343 vectors=1,372
+  time=41.582s items/sec=32.99
+  chars/sec=104079.07 avg_batch_latency_ms=121.21
+  p95_batch_latency_ms=223.22
+Total duration: 86.896s
+Report: reports/bible_ingestion/bible_ingestion_rest_benchmark_20260523_180941.json

@@ -35,6 +35,7 @@ from oracle.ingestion.dispatcher import (
     GraphResultHandler,
     STAGE_PARSE, STAGE_CHUNK, STAGE_EXTRACT, STAGE_EMBED,
     STAGE_QDRANT, STAGE_GRAPH,
+    CAPABILITY_GRAPH,
     _file_hash, _new_id,
 )
 from oracle.ingestion.nats_protocol import (
@@ -271,7 +272,7 @@ class TestParseResultHandler:
 
         tasks = await handler.handle_result(result)
         assert len(tasks) == 1
-        assert tasks[0].capability == "ingestion"
+        assert tasks[0].capability == "ingestion.chunk"
         assert tasks[0].correlation_id == "corr-1"
 
     @pytest.mark.asyncio
@@ -312,7 +313,7 @@ class TestParseResultHandler:
 
 class TestChunkResultHandler:
     @pytest.mark.asyncio
-    async def test_success_publishes_extract_and_embed(self, mock_bus, mock_ledger):
+    async def test_success_publishes_embed_only(self, mock_bus, mock_ledger):
         handler = ChunkResultHandler(bus=mock_bus, ledger=mock_ledger)
 
         result = make_task_result(
@@ -338,15 +339,11 @@ class TestChunkResultHandler:
         )
 
         tasks = await handler.handle_result(result)
-        assert len(tasks) == 2
+        assert len(tasks) == 1
 
-        # First task should be extraction
-        assert tasks[0].capability == "extraction"
+        # The task should be embedding
+        assert tasks[0].capability == "embedding"
         assert len(tasks[0].payload["texts"]) == 3
-
-        # Second task should be embedding
-        assert tasks[1].capability == "embedding"
-        assert len(tasks[1].payload["texts"]) == 3
 
     @pytest.mark.asyncio
     async def test_empty_chunks_no_tasks(self, mock_bus, mock_ledger):
@@ -385,7 +382,7 @@ class TestChunkResultHandler:
 
 class TestEmbedResultHandler:
     @pytest.mark.asyncio
-    async def test_success_publishes_graph_task(self, mock_bus, mock_ledger):
+    async def test_success_publishes_extract_task(self, mock_bus, mock_ledger):
         handler = EmbedResultHandler(bus=mock_bus, ledger=mock_ledger)
 
         result = make_task_result(
@@ -397,6 +394,7 @@ class TestEmbedResultHandler:
                 "stored": 10,
                 "failed": 0,
                 "chunk_ids": ["chunk-1", "chunk-2"],
+                "texts": ["text 1", "text 2"],
                 "pipeline_context": {
                     "file_path": "/tmp/test.txt",
                     "file_hash": "hash-123",
@@ -411,7 +409,7 @@ class TestEmbedResultHandler:
 
         tasks = await handler.handle_result(result)
         assert len(tasks) == 1
-        assert tasks[0].capability == "graph_writes"
+        assert tasks[0].capability == "extraction"
 
     @pytest.mark.asyncio
     async def test_failure_no_tasks(self, mock_bus, mock_ledger):
@@ -433,7 +431,7 @@ class TestEmbedResultHandler:
 
 class TestExtractResultHandler:
     @pytest.mark.asyncio
-    async def test_success_leaf_stage(self, mock_bus, mock_ledger):
+    async def test_publishes_graph_write_with_entities(self, mock_bus, mock_ledger):
         handler = ExtractResultHandler(bus=mock_bus, ledger=mock_ledger)
 
         result = make_task_result(
@@ -442,14 +440,41 @@ class TestExtractResultHandler:
             result={
                 "file_path": "/tmp/test.txt",
                 "extracted": 5,
-                "entities": [{"type": "PERSON", "name": "John"}],
+                "entities": [{"type": "PERSON", "name": "John", "chunk_id": "c1"}],
                 "pipeline_context": {},
             },
         )
 
         tasks = await handler.handle_result(result)
-        # Extract is a leaf — no downstream tasks
-        assert len(tasks) == 0
+        # Extract now publishes a graph write event with entities
+        assert len(tasks) == 1
+        task = tasks[0]
+        assert task.capability == CAPABILITY_GRAPH
+        assert task.payload["file_path"] == "/tmp/test.txt"
+        assert len(task.payload["entities"]) == 1
+        assert task.payload["entities"][0]["name"] == "John"
+        assert mock_ledger.set_stage_status.called
+
+    @pytest.mark.asyncio
+    async def test_graph_write_published_even_without_entities(self, mock_bus, mock_ledger):
+        handler = ExtractResultHandler(bus=mock_bus, ledger=mock_ledger)
+
+        result = make_task_result(
+            source_stage=STAGE_EXTRACT,
+            status="success",
+            result={
+                "file_path": "/tmp/test.txt",
+                "extracted": 0,
+                "entities": [],
+                "chunk_ids": ["chunk-1", "chunk-2"],
+                "pipeline_context": {},
+            },
+        )
+
+        tasks = await handler.handle_result(result)
+        # Always publish graph write even if no entities are extracted
+        assert len(tasks) == 1
+        assert tasks[0].capability == "graph_writes"
 
     @pytest.mark.asyncio
     async def test_failure(self, mock_bus, mock_ledger):
@@ -535,6 +560,52 @@ class TestStageConstants:
         assert STAGE_EXTRACT in handlers
         assert STAGE_EMBED in handlers
         assert STAGE_GRAPH in handlers
+
+
+# ============================================================================
+# Tests: Graph Idempotency — full document lifecycle
+# ============================================================================
+
+class TestGraphIdempotency:
+    """Test that the full graph write flow (extract → embed → graph) is idempotent.
+
+    These simulate the scenario where two graph write events arrive for the same
+    document — one from the embed worker (carrying chunk IDs) and one from the
+    extract worker (carrying entities).  Because both use MERGE, the second write
+    should update without duplicating nodes.
+    """
+
+    def test_same_document_id_from_both_paths(self):
+        """Both the embed-triggered and extract-triggered graph writes use
+        the same file_path, so they must resolve to the same document_id."""
+        from oracle.knowledge_graph import _document_id
+
+        file_path = "/data/corpus/2024/report.pdf"
+        doc_id = _document_id(file_path)
+
+        # Simulate embed path graph write
+        embed_payload = {"file_path": file_path, "chunk_ids": ["c1", "c2"]}
+        assert _document_id(embed_payload["file_path"]) == doc_id
+
+        # Simulate extract path graph write
+        extract_payload = {
+            "file_path": file_path,
+            "entities": [{"name": "Tesla", "type": "Organization", "chunk_id": "c1"}],
+        }
+        assert _document_id(extract_payload["file_path"]) == doc_id
+
+    def test_entity_merge_uses_deterministic_ids(self):
+        """Entities from extraction must map to the same entity_id across
+        duplicate events."""
+        from oracle.knowledge_graph import _entity_id
+
+        entity_a = {"name": "Tesla", "type": "Organization", "chunk_id": "c1"}
+        entity_b = {"name": "Tesla", "entity_type": "Organization", "chunk_id": "c1"}
+
+        eid_a = _entity_id(entity_a["name"], entity_a["type"], entity_a["chunk_id"])
+        eid_b = _entity_id(entity_b["name"], entity_b["entity_type"], entity_b["chunk_id"])
+
+        assert eid_a == eid_b
 
 
 # ============================================================================

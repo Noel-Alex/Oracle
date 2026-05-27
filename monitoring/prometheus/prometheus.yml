@@ -6,8 +6,6 @@ global:
   evaluation_interval: 15s
   scrape_timeout: 10s
 
-# Prometheus itself exposes its own metrics on /metrics
-
 scrape_configs:
   # -----------------------------------------------------------------------
   # Prometheus self-monitoring
@@ -46,61 +44,29 @@ scrape_configs:
           instance: "oracle-gpu"
 
   # -----------------------------------------------------------------------
-  # ORACLE Infrastructure Services
+  # PostgreSQL Exporter — DB metrics
   # -----------------------------------------------------------------------
   - job_name: "oracle-postgres"
-    metrics_path: /metrics
     static_configs:
       - targets: ["oracle-postgres-exporter:9187"]
         labels:
           instance: "oracle-postgres"
 
   # -----------------------------------------------------------------------
-  # NATS — Message bus metrics (HTTP monitoring endpoint)
-  # -----------------------------------------------------------------------
-  - job_name: "nats"
-    metrics_path: /varz  # NATS varz endpoint has metrics-like data
-    static_configs:
-      - targets: ["nats:8222"]
-        labels:
-          instance: "oracle-nats"
-
-  # -----------------------------------------------------------------------
-  # NATS Server (direct monitoring)
-  # -----------------------------------------------------------------------
-  - job_name: "nats-prom"
-    metrics_path: /metrics
-    static_configs:
-      - targets: ["nats:8222"]
-        labels:
-          instance: "oracle-nats-prom"
-
-  # -----------------------------------------------------------------------
-  # LiteLLM Gateway — API proxy metrics
-  # -----------------------------------------------------------------------
-  - job_name: "litellm"
-    metrics_path: /metrics
-    static_configs:
-      - targets: ["litellm:4000"]
-        labels:
-          instance: "oracle-litellm"
-
-  # -----------------------------------------------------------------------
-  # ORACLE Worker — Custom application metrics
-  # -----------------------------------------------------------------------
-  - job_name: "oracle-worker"
-    metrics_path: /metrics
-    static_configs:
-      - targets: ["worker:8080"]
-        labels:
-          instance: "oracle-worker"
-
-  # -----------------------------------------------------------------------
   # Grafana self-monitoring
   # -----------------------------------------------------------------------
   - job_name: "grafana"
-    metrics_path: /metrics
     static_configs:
       - targets: ["grafana:3000"]
         labels:
           instance: "oracle-grafana"
+
+  # NOTE: NATS 2.11 JSON monitoring endpoint does not serve Prometheus-native
+  # /metrics format. Add nats-exporter (https://github.com/nats-io/prometheus-nats-exporter)
+  # or upgrade NATS config to enable Prometheus metrics when needed.
+  #
+  # NOTE: LiteLLM /metrics endpoint requires LITELLM_OTEL_ENABLED=true.
+  # Enable when OTel is configured in litellm.
+  #
+  # NOTE: oracle-worker /metrics requires the worker to expose a Prometheus
+  # /metrics HTTP handler. Add when worker instrumentation is ready.

@@ -34,6 +34,13 @@ from datetime import datetime, timezone
 PROJECT_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
+# Load .env file
+try:
+    from dotenv import load_dotenv
+    load_dotenv(PROJECT_ROOT / ".env")
+except ImportError:
+    pass
+
 RESULTS_FILE = PROJECT_ROOT / "tests" / "pipeline_e2e_results.json"
 
 
@@ -131,10 +138,11 @@ async def test_parse_worker(
         )
 
         # Set up a results subscription to listen for parse results
+        from oracle.ingestion import STREAM_RESULTS, STREAM_INGESTION
         results = []
         sub = await bus.js.subscribe(
             subject="oracle.results.e2e-test-parse",
-            stream="oracle.results" if "oracle.results" in bus._streams_created else "oracle.ingestion",
+            stream=STREAM_RESULTS,
             durable="e2e-parse-listener",
             manual_ack=True,
         )
@@ -157,11 +165,20 @@ async def test_parse_worker(
             correlation_id=ctx.correlation_id,
             investigation_id="e2e-test-parse",
             action=TaskAction.CREATE,
-            capability="ingestion",
+            capability="ingestion.parse",
             payload={
                 "file_path": str(ctx.file_path),
                 "pipeline_context": ctx.to_dict(),
             },
+        )
+
+        # Upsert the file in the ledger first so the ParseWorker can update its stage
+        await ledger.upsert_file(
+            file_path=str(ctx.file_path),
+            file_hash=fhash,
+            file_size=200,
+            file_type="text",
+            source="test",
         )
 
         await bus.publish_task_command(task)
@@ -564,7 +581,13 @@ async def run_pipeline_e2e(
         nats_available = False
         try:
             import nats as _nats
-            nc = await _nats.connect(nats_url, connect_timeout=2)
+            from oracle.ingestion.nats_protocol import load_nats_config
+            bus_cfg = load_nats_config()
+            nc = await _nats.connect(
+                nats_url or bus_cfg.url,
+                token=bus_cfg.token,
+                connect_timeout=2,
+            )
             await nc.close()
             nats_available = True
         except Exception:

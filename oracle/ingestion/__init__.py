@@ -23,20 +23,31 @@ Canonical file map:
   ledger.py          — IngestionLedger, LedgerEntry, StageRecord, FailedEntry
 """
 
-# --- Canonical modules (renamed from _v2) ---
-from oracle.ingestion.parser import (
-    DocumentParser,
-    ParsedDocument,
-    DocumentMetadata,
-    DocumentType,
-    ParserError,
-    ParserCancelledError,
-    ParserTimeoutError,
-    ParserLimitExceededError,
-    ParserProgress,
-    ParserStats,
-    AsyncParserPool,
-)
+# --- Deferred module imports ---
+# Parser is lazy-loaded to avoid structlog dependency for dispatcher/protocol tests.
+# Access via `from oracle.ingestion import DocumentParser` still works.
+__lazy_modules = {
+    'parser': None,
+}
+
+_parser_names = {
+    'DocumentParser', 'ParsedDocument', 'DocumentMetadata', 'DocumentType',
+    'ParserError', 'ParserCancelledError', 'ParserTimeoutError',
+    'ParserLimitExceededError', 'ParserProgress', 'ParserStats', 'AsyncParserPool',
+}
+
+def __getattr__(name: str):
+    if name in _parser_names:
+        if __lazy_modules['parser'] is None:
+            from oracle.ingestion import parser as _p
+            __lazy_modules['parser'] = _p
+        return getattr(__lazy_modules['parser'], name)
+    if name in _sequence_packing_names:
+        if __lazy_modules.get('sequence_packing') is None:
+            from oracle.ingestion import sequence_packing as _sp
+            __lazy_modules['sequence_packing'] = _sp
+        return getattr(__lazy_modules['sequence_packing'], name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 from oracle.ingestion.chunking import (
     SemanticChunker,
@@ -192,12 +203,12 @@ from oracle.ingestion.performance_profiler import (
     PipelineTimer,
 )
 
-from oracle.ingestion.sequence_packing import (
-    SequencePacker,
-    DynamicBatchSizer,
-    estimate_sequence_length,
-    calculate_optimal_batch_size,
-)
+# --- Deferred imports (torch-dependent) ---
+__lazy_modules['sequence_packing'] = None
+_sequence_packing_names = {
+    'SequencePacker', 'DynamicBatchSizer',
+    'estimate_sequence_length', 'calculate_optimal_batch_size',
+}
 
 from oracle.ingestion.ledger import (
     IngestionLedger,

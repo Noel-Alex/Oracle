@@ -41,8 +41,8 @@ def _get_stream_defs():
         # Fallback: define inline for standalone usage
         from nats.js.api import RetentionPolicy, StorageType
         return {
-            "oracle.ingestion": {
-                "subjects": ["oracle.ingestion.*"],
+            "oracle_ingestion": {
+                "subjects": ["oracle_ingestion.*"],
                 "retention": RetentionPolicy.WORK_QUEUE,
                 "storage": StorageType.FILE,
                 "max_age": 30 * 24 * 60 * 60,
@@ -51,8 +51,8 @@ def _get_stream_defs():
                 "discard": DiscardPolicy.OLD,
                 "num_replicas": 1,
             },
-            "oracle.extraction": {
-                "subjects": ["oracle.extraction.*"],
+            "oracle_extraction": {
+                "subjects": ["oracle_extraction.*"],
                 "retention": RetentionPolicy.WORK_QUEUE,
                 "storage": StorageType.FILE,
                 "max_age": 14 * 24 * 60 * 60,
@@ -61,8 +61,8 @@ def _get_stream_defs():
                 "discard": DiscardPolicy.OLD,
                 "num_replicas": 1,
             },
-            "oracle.embedding": {
-                "subjects": ["oracle.embedding.*"],
+            "oracle_embedding": {
+                "subjects": ["oracle_embedding.*"],
                 "retention": RetentionPolicy.WORK_QUEUE,
                 "storage": StorageType.FILE,
                 "max_age": 14 * 24 * 60 * 60,
@@ -71,8 +71,8 @@ def _get_stream_defs():
                 "discard": DiscardPolicy.OLD,
                 "num_replicas": 1,
             },
-            "oracle.graph_writes": {
-                "subjects": ["oracle.graph_writes.*"],
+            "oracle_graph_writes": {
+                "subjects": ["oracle_graph_writes.*"],
                 "retention": RetentionPolicy.WORK_QUEUE,
                 "storage": StorageType.FILE,
                 "max_age": 14 * 24 * 60 * 60,
@@ -81,8 +81,8 @@ def _get_stream_defs():
                 "discard": DiscardPolicy.OLD,
                 "num_replicas": 1,
             },
-            "oracle.investigation": {
-                "subjects": ["oracle.investigation.*"],
+            "oracle_investigation": {
+                "subjects": ["oracle_investigation.*"],
                 "retention": RetentionPolicy.WORK_QUEUE,
                 "storage": StorageType.FILE,
                 "max_age": 30 * 24 * 60 * 60,
@@ -91,8 +91,17 @@ def _get_stream_defs():
                 "discard": DiscardPolicy.OLD,
                 "num_replicas": 1,
             },
-            "oracle.results": {
+            "oracle_results": {
                 "subjects": ["oracle.results.*"],
+                "retention": RetentionPolicy.LIMITS,
+                "storage": StorageType.FILE,
+                "max_msgs": 1_000_000,
+                "max_age": 90 * 24 * 60 * 60,
+                "discard": DiscardPolicy.OLD,
+                "num_replicas": 1,
+            },
+            "oracle_extraction_results": {
+                "subjects": ["oracle.results.extraction.*"],
                 "retention": RetentionPolicy.LIMITS,
                 "storage": StorageType.FILE,
                 "max_msgs": 1_000_000,
@@ -149,8 +158,7 @@ async def init_streams(
                     errors += 1
 
     await nc.close()
-    print(f"
-Summary: {created} created, {existing} existing, {errors} errors")
+    print(f"\nSummary: {created} created, {existing} existing, {errors} errors")
 
 
 async def main():

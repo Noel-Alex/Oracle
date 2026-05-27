@@ -1,0 +1,1 @@
+Quantum computing uses qubits in superposition. IBM, Google, and Rigetti Computing are leaders in the field. In 2019, Google claimed quantum supremacy with their 53-qubit Sycamore processor. IBM installed Quantum System One in Ehningen, Germany in 2021. Peter Shor developed his factoring algorithm in 1994.

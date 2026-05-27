@@ -467,6 +467,8 @@ class IngestionWorker:
         self.health_port = health_port
         self.stats = WorkerStats()
         self._shutdown_event = asyncio.Event()
+        self._current_task: Optional[str] = None
+        self._telemetry_task: Optional[asyncio.Task] = None
 
         # Components
         self.nc = None       # nats.NATS connection
@@ -562,11 +564,15 @@ class IngestionWorker:
         logger.info("worker_loop_started worker_id=%s capabilities=%s",
                      self.worker_id, sorted(self.capabilities))
 
+        # Start telemetry loop task
+        self._telemetry_task = asyncio.create_task(self._push_telemetry_loop())
+
         # Initialize telemetry metrics registry
         reg: Any = None
         if HAS_TELEMETRY_METRICS:
             try:
-                reg = get_registry()
+                from oracle.telemetry.metrics import get_metrics_collector
+                reg = get_metrics_collector()
             except Exception:
                 reg = None  # graceful fallback
 
@@ -638,6 +644,7 @@ class IngestionWorker:
 
                     try:
                         task = self._parse_task(msg.data.decode())
+                        self._current_task = task.task_id
                         start = time.time()
 
                         result_data = await self.executor.execute(
@@ -707,6 +714,7 @@ class IngestionWorker:
                             pass
 
                     finally:
+                        self._current_task = None
                         if reg is not None:
                             try:
                                 reg.active_tasks_dec(cap)
@@ -754,8 +762,118 @@ class IngestionWorker:
         logger.info("shutdown_signalled")
         self._shutdown_event.set()
 
+    def _gather_host_metrics(self) -> dict:
+        import psutil
+
+        cpu_percent = psutil.cpu_percent(interval=None)
+
+        mem = psutil.virtual_memory()
+        ram_used = mem.used
+        ram_total = mem.total
+
+        try:
+            disk = psutil.disk_usage("/")
+            disk_used = disk.used
+            disk_total = disk.total
+        except Exception:
+            disk_used = 0
+            disk_total = 0
+
+        gpus = []
+        try:
+            import pynvml
+            pynvml.nvmlInit()
+            try:
+                device_count = pynvml.nvmlDeviceGetCount()
+                for i in range(device_count):
+                    handle = pynvml.nvmlDeviceGetHandleByIndex(i)
+
+                    try:
+                        name = pynvml.nvmlDeviceGetName(handle)
+                        if isinstance(name, bytes):
+                            name = name.decode("utf-8")
+                    except Exception:
+                        name = f"GPU-{i}"
+
+                    try:
+                        util = pynvml.nvmlDeviceGetUtilizationRates(handle)
+                        gpu_util = util.gpu
+                    except Exception:
+                        gpu_util = 0
+
+                    try:
+                        mem_info = pynvml.nvmlDeviceGetMemoryInfo(handle)
+                        vram_used = mem_info.used
+                        vram_total = mem_info.total
+                    except Exception:
+                        vram_used = 0
+                        vram_total = 0
+
+                    try:
+                        temp = pynvml.nvmlDeviceGetTemperature(handle, pynvml.NVML_TEMPERATURE_GPU)
+                    except Exception:
+                        temp = 0
+
+                    gpus.append({
+                        "name": name,
+                        "utilization": gpu_util,
+                        "vram_used": vram_used,
+                        "vram_total": vram_total,
+                        "temperature": temp,
+                    })
+            finally:
+                pynvml.nvmlShutdown()
+        except Exception:
+            pass
+
+        return {
+            "cpu_percent": cpu_percent,
+            "ram_used": ram_used,
+            "ram_total": ram_total,
+            "disk_used": disk_used,
+            "disk_total": disk_total,
+            "gpus": gpus,
+        }
+
+    async def _push_telemetry_loop(self) -> None:
+        import httpx
+        coordinator_url = os.getenv("ORACLE_COORDINATOR_URL", "http://localhost:8010")
+        url = f"{coordinator_url.rstrip('/')}/api/v1/workers/heartbeat"
+
+        while not self._shutdown_event.is_set():
+            try:
+                host_metrics = self._gather_host_metrics()
+                payload = {
+                    "worker_id": self.worker_id,
+                    "capabilities": sorted(list(self.capabilities)),
+                    "current_task": self._current_task,
+                    "health_port": self.health_port,
+                    "pid": os.getpid(),
+                    "stats": self.stats.as_dict(),
+                    "host_metrics": host_metrics,
+                }
+                async with httpx.AsyncClient() as client:
+                    response = await client.post(url, json=payload, timeout=2.0)
+                    if response.status_code != 200:
+                        logger.warning("push_telemetry_failed status_code=%d", response.status_code)
+            except Exception as e:
+                logger.warning("push_telemetry_error detail=%s", str(e))
+
+            try:
+                await asyncio.sleep(3.0)
+            except asyncio.CancelledError:
+                break
+
     async def shutdown(self) -> None:
         logger.info("worker_shutting_down worker_id=%s", self.worker_id)
+
+        if self._telemetry_task:
+            self._telemetry_task.cancel()
+            try:
+                await self._telemetry_task
+            except Exception:
+                pass
+            self._telemetry_task = None
 
         for _, _, sub in self._subscriptions:
             try:

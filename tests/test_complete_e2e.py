@@ -116,7 +116,7 @@ async def run_e2e(
     # ── Configuration ─────────────────────────────────────────────────────
     config = IngestionConfig(
         discovery_root=corpus,
-        discovery_patterns=["**/*.txt", "**/*.md"],
+        discovery_patterns=["**/*.txt", "**/*.md", "**/*.pdf", "**/*.docx"],
         discovery_max_files=1000,
         discovery_max_depth=10,
         parsing_timeout=300,
@@ -149,6 +149,8 @@ async def run_e2e(
             corpus_path=Path(corpus),
             max_depth=config.discovery_max_depth,
             max_files=config.discovery_max_files,
+            include_patterns=config.discovery_patterns,
+            exclude_patterns=getattr(config, "discovery_exclude_patterns", None),
         )
         discovered_files = await discovery.discover_files()
         pipeline_data["discovered_count"] = len(discovered_files)
@@ -240,41 +242,6 @@ async def run_e2e(
                           "duplicates": duplicates,
                           "chunk_errors": chunk_errors}}
 
-    # ── Stage 4: Entity Extraction ────────────────────────────────────────
-    entity_pool = AsyncEntityExtractionPool(
-        max_workers=4,
-        worker_config={
-            "model_name": config.entity_extraction_model,
-            "min_confidence": 0.5,
-            "batch_size": config.entity_extraction_batch_size,
-            "timeout_seconds": config.entity_extraction_timeout,
-            "entity_types": config.entity_extraction_types,
-        },
-    )
-    all_entities: list[Any] = []
-    entity_errors: list[str] = []
-
-    chunk_texts = [(c.text, c.metadata.chunk_id) for c in all_chunks
-                    if hasattr(c, 'metadata') and c.metadata.chunk_id]
-    try:
-        batch_results = await entity_pool.extract_batch(chunk_texts)
-        for r in batch_results:
-            if r.success:
-                all_entities.extend(r.entities)
-            else:
-                entity_errors.append(f"{r.chunk_id}: {r.error}")
-    except Exception as e:
-        entity_errors.append(f"batch extraction failed: {repr(e)}")
-
-    results.append(stage_result(
-        "entity_extraction",
-        "passed" if not entity_errors else "failed",
-        not entity_errors,
-        total_entities=len(all_entities),
-        entity_errors=entity_errors[:20],       # cap output
-    ))
-    pipeline_data["entity_count"] = len(all_entities)
-
     # ── Clear Qdrant collection before embedding ──────────────────────────
     import httpx
     try:
@@ -297,7 +264,7 @@ async def run_e2e(
         return {"overall": "FAIL", "stages": results,
                 "debug": {"stage": "qdrant_setup", "error": repr(e)}}
 
-    # ── Stage 5: Embedding + Qdrant Storage ───────────────────────────────
+    # ── Stage 4: Embedding + Qdrant Storage ───────────────────────────────
     embedding_pool = AsyncEmbeddingPool(
         max_workers=4,
         worker_config={
@@ -370,6 +337,41 @@ async def run_e2e(
                 "debug": {"stage": "embedding_and_qdrant_storage",
                           "reason": reason,
                           "embedding_errors": embedding_errors}}
+
+    # ── Stage 5: Entity Extraction ────────────────────────────────────────
+    entity_pool = AsyncEntityExtractionPool(
+        max_workers=4,
+        worker_config={
+            "model_name": config.entity_extraction_model,
+            "min_confidence": 0.5,
+            "batch_size": config.entity_extraction_batch_size,
+            "timeout_seconds": config.entity_extraction_timeout,
+            "entity_types": config.entity_extraction_types,
+        },
+    )
+    all_entities: list[Any] = []
+    entity_errors: list[str] = []
+
+    chunk_texts = [(c.text, c.metadata.chunk_id) for c in all_chunks
+                    if hasattr(c, 'metadata') and c.metadata.chunk_id]
+    try:
+        batch_results = await entity_pool.extract_batch(chunk_texts)
+        for r in batch_results:
+            if r.success:
+                all_entities.extend(r.entities)
+            else:
+                entity_errors.append(f"{r.chunk_id}: {r.error}")
+    except Exception as e:
+        entity_errors.append(f"batch extraction failed: {repr(e)}")
+
+    results.append(stage_result(
+        "entity_extraction",
+        "passed" if not entity_errors else "failed",
+        not entity_errors,
+        total_entities=len(all_entities),
+        entity_errors=entity_errors[:20],       # cap output
+    ))
+    pipeline_data["entity_count"] = len(all_entities)
 
     # ── Stage 6: Graph Write Validation (conditional) ─────────────────────
     graph_result = _validate_graph_write()

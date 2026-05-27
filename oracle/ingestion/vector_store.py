@@ -176,6 +176,8 @@ class VectorStoreWorker:
         # Check Qdrant availability
         self._qdrant_available = self._check_qdrant()
         self._client = None
+        self._write_queue = None
+        self._write_loop_task = None
         
         # Statistics
         self._stats = VectorStoreStats()
@@ -205,8 +207,33 @@ class VectorStoreWorker:
         if self._client is None and self._qdrant_available:
             try:
                 from qdrant_client import QdrantClient
-                self._client = QdrantClient(url=self.qdrant_url)
-                logger.info("qdrant_connected", url=self.qdrant_url)
+                import os
+                from urllib.parse import urlparse
+                
+                url = self.qdrant_url
+                api_key = os.getenv("QDRANT_API_KEY", None)
+                
+                parsed = urlparse(url)
+                host = parsed.hostname or "localhost"
+                
+                grpc_port = 6334
+                if parsed.port:
+                    if parsed.port == 6333:
+                        grpc_port = 6334
+                    elif parsed.port == 16333:
+                        grpc_port = 16334
+                    else:
+                        grpc_port = parsed.port + 1
+                
+                self._client = QdrantClient(
+                    host=host,
+                    grpc_port=grpc_port,
+                    prefer_grpc=True,
+                    api_key=api_key if api_key else None,
+                    timeout=self.timeout_seconds,
+                    https=False,
+                )
+                logger.info("qdrant_connected_grpc", host=host, grpc_port=grpc_port)
                 
                 # Create collection if needed
                 if self.create_collection:
@@ -230,11 +257,19 @@ class VectorStoreWorker:
             
             if self.collection_name not in collection_names:
                 logger.info("creating_collection", collection_name=self.collection_name)
+                from qdrant_client.models import QuantizationConfig, ScalarQuantization
                 self._client.create_collection(
                     collection_name=self.collection_name,
                     vectors_config=VectorParams(
                         size=self.vector_dim,
                         distance=Distance.COSINE,
+                    ),
+                    quantization_config=QuantizationConfig(
+                        scalar=ScalarQuantization(
+                            type="int8",
+                            quantile=0.99,
+                            always_ram=True,
+                        )
                     ),
                 )
                 logger.info("collection_created", collection_name=self.collection_name)
@@ -326,20 +361,83 @@ class VectorStoreWorker:
         """
         return await self._store_points_batch([point])
     
+    def _lazy_start_queue(self):
+        if self._write_loop_task is None:
+            self._write_queue = asyncio.Queue()
+            self._write_loop_task = asyncio.create_task(self._background_write_loop())
+
+    async def _background_write_loop(self):
+        logger.info("qdrant_bulk_write_queue_loop_started")
+        while not self._cancelled:
+            try:
+                # Wait for at least one item
+                point = await self._write_queue.get()
+                points = [point]
+                
+                # Try to batch up to 512 items or wait up to 0.5s
+                start_time = time.monotonic()
+                while len(points) < 512 and (time.monotonic() - start_time) < 0.5:
+                    try:
+                        point = self._write_queue.get_nowait()
+                        points.append(point)
+                    except asyncio.QueueEmpty:
+                        await asyncio.sleep(0.05)
+                        
+                # Upsert the batch
+                if points:
+                    success = await self._store_points_batch(points)
+                    if success:
+                        self._stats.points_stored += len(points)
+                    else:
+                        self._stats.points_failed += len(points)
+                        for p in points:
+                            self._stats.errors.append(f"Failed to write point {p.id}")
+                            
+                for _ in range(len(points)):
+                    self._write_queue.task_done()
+                    
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                logger.error("qdrant_bulk_write_loop_error", error=str(e))
+                await asyncio.sleep(1.0)
+
+    async def stop(self):
+        """Shutdown the background queue loop and flush remaining items."""
+        self._cancelled = True
+        if self._write_loop_task is not None:
+            # Flush remaining items
+            if self._write_queue is not None:
+                remaining = []
+                while not self._write_queue.empty():
+                    try:
+                        remaining.append(self._write_queue.get_nowait())
+                    except asyncio.QueueEmpty:
+                        break
+                if remaining:
+                    await self._store_points_batch(remaining)
+                
+            self._write_loop_task.cancel()
+            try:
+                await self._write_loop_task
+            except asyncio.CancelledError:
+                pass
+            self._write_loop_task = None
+            logger.info("qdrant_bulk_write_queue_loop_stopped")
+
     async def store(
         self,
         point: VectorPoint,
     ) -> VectorStoreResult:
         """
-        Store a single vector point.
+        Store a single vector point by putting it on the background write queue.
         
         Args:
             point: Vector point to store
             
         Returns:
-            Vector store result
+            Vector store result (operation is completed asynchronously)
         """
-        # Check cancellation
         if self._cancelled:
             raise VectorStoreCancelledError("Vector store operation was cancelled")
         
@@ -353,86 +451,15 @@ class VectorStoreWorker:
                 error="Invalid vector dimension",
             )
         
-        # Update stats
         self._stats.total_points += 1
+        self._lazy_start_queue()
+        await self._write_queue.put(point)
         
-        logger.info(
-            "storing_point",
+        return VectorStoreResult(
             point_id=point.id,
-            vector_dim=len(point.vector),
+            success=True,
+            operation_time_seconds=0.0,
         )
-        
-        # Store point with retry logic
-        start_time = time.time()
-        last_error = None
-        
-        for attempt in range(self.max_retries + 1):
-            try:
-                # Store point with timeout
-                success = await asyncio.wait_for(
-                    self._store_point(point),
-                    timeout=self.timeout_seconds,
-                )
-                
-                storage_time = time.time() - start_time
-                
-                # Update stats
-                self._stats.points_stored += 1
-                self._stats.storage_time_seconds += storage_time
-                self._stats.total_time_seconds += storage_time
-                
-                logger.info(
-                    "point_stored_success",
-                    point_id=point.id,
-                    storage_time_seconds=storage_time,
-                    attempt=attempt + 1,
-                )
-                
-                return VectorStoreResult(
-                    point_id=point.id,
-                    success=True,
-                    operation_time_seconds=storage_time,
-                )
-                
-            except asyncio.TimeoutError:
-                last_error = f"Vector store timeout after {self.timeout_seconds}s"
-                logger.warning(
-                    "vector_store_timeout",
-                    point_id=point.id,
-                    timeout_seconds=self.timeout_seconds,
-                    attempt=attempt + 1,
-                )
-                
-                if attempt < self.max_retries:
-                    await asyncio.sleep(self.retry_delay_seconds)
-                else:
-                    self._stats.points_failed += 1
-                    self._stats.errors.append(last_error)
-                    raise VectorStoreTimeoutError(last_error)
-                    
-            except Exception as e:
-                last_error = str(e)
-                logger.error(
-                    "vector_store_exception",
-                    point_id=point.id,
-                    error=str(e),
-                    attempt=attempt + 1,
-                )
-                
-                if attempt < self.max_retries:
-                    await asyncio.sleep(self.retry_delay_seconds)
-                else:
-                    self._stats.points_failed += 1
-                    self._stats.errors.append(last_error)
-                    
-                    return VectorStoreResult(
-                        point_id=point.id,
-                        success=False,
-                        error=last_error,
-                    )
-        
-        # Should never reach here
-        raise VectorStoreError(f"Failed to store point: {last_error}")
 
 
 class AsyncVectorStorePool:
@@ -551,7 +578,7 @@ class AsyncVectorStorePool:
             
             # CRITICAL FIX: Batch upsert to Qdrant instead of individual upserts
             batch_start = time.time()
-            batch_success = await self._store_points_batch(batch)
+            batch_success = await self.worker._store_points_batch(batch)
             batch_time = time.time() - batch_start
             
             # Create results for all points in the batch

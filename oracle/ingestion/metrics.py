@@ -328,6 +328,34 @@ if PROMETHEUS_AVAILABLE:
     embedding_chunks_total = Counter('embedding_chunks_total', 'Total chunks embedded')
     embedding_chunks_per_second = Gauge('embedding_chunks_per_second', 'Embedding throughput')
     vector_store_operations_total = Counter('vector_store_operations_total', 'Total vector store ops', ['operation_type'])
+else:
+    # Fallback stubs when prometheus-client is not installed.
+    # All metric names must exist at module level for import by other modules.
+    _noop = lambda *a, **k: None  # noqa: E731
+    ingestion_parsing_rate_docs_per_second = type('GaugeStub', (), {'set': _noop, 'inc': _noop, 'dec': _noop})()
+    ingestion_chunking_rate_chunks_per_second = type('GaugeStub', (), {'set': _noop, 'inc': _noop, 'dec': _noop})()
+    ingestion_embedding_rate_chunks_per_second = type('GaugeStub', (), {'set': _noop, 'inc': _noop, 'dec': _noop})()
+    ingestion_extraction_rate_chunks_per_second = type('GaugeStub', (), {'set': _noop, 'inc': _noop, 'dec': _noop})()
+    ingestion_error_rate_percent = type('GaugeStub', (), {'set': _noop, 'inc': _noop, 'dec': _noop})()
+    ingestion_queue_size = type('GaugeStub', (), {'set': _noop, 'inc': _noop, 'dec': _noop})()
+    nats_publish_latency_ms = type('HistogramStub', (), {'observe': _noop})()
+    nats_consume_latency_ms = type('HistogramStub', (), {'observe': _noop})()
+    qdrant_write_latency_ms = type('HistogramStub', (), {'observe': _noop})()
+    qdrant_query_latency_ms = type('HistogramStub', (), {'observe': _noop})()
+    neo4j_write_latency_ms = type('HistogramStub', (), {'observe': _noop})()
+    neo4j_query_latency_ms = type('HistogramStub', (), {'observe': _noop})()
+    langgraph_checkpoint_latency_ms = type('HistogramStub', (), {'observe': _noop})()
+    worker_heartbeat_age_seconds = type('GaugeStub', (), {'set': _noop, 'inc': _noop, 'dec': _noop})()
+    gpu_vram_used_bytes = type('GaugeStub', (), {'set': _noop, 'inc': _noop, 'dec': _noop})()
+    gpu_temperature_celsius = type('GaugeStub', (), {'set': _noop, 'inc': _noop, 'dec': _noop})()
+    entity_extraction_chunks_total = type('CounterStub', (), {'inc': _noop})()
+    entity_extraction_chunk_duration_seconds = type('HistogramStub', (), {'observe': _noop})()
+    entity_extraction_errors_total = type('CounterStub', (), {'inc': _noop})()
+    chunking_chunks_total = type('CounterStub', (), {'inc': _noop})()
+    chunking_chunks_per_second = type('GaugeStub', (), {'set': _noop, 'inc': _noop, 'dec': _noop})()
+    embedding_chunks_total = type('CounterStub', (), {'inc': _noop})()
+    embedding_chunks_per_second = type('GaugeStub', (), {'set': _noop, 'inc': _noop, 'dec': _noop})()
+    vector_store_operations_total = type('CounterStub', (), {'inc': _noop})()
 
 
 # ---------------------------------------------------------------------------

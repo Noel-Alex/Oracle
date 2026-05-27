@@ -157,13 +157,21 @@ class LiteLLMConfig:
 
 @dataclass
 class Neo4jConfig:
-    uri: str = "bolt://localhost:7687"
+    uri: str = "bolt://localhost:17687"
     username: str = "neo4j"
     password: str = "changeme_strong_password"
     database: str = "neo4j"
     max_pool_size: int = 50
     connection_timeout: int = 30
     max_transaction_retry_time: int = 30
+
+
+@dataclass
+class FalkorDBConfig:
+    host: str = "localhost"
+    port: int = 17379
+    password: str = ""
+    graph_name: str = "oracle"
 
 
 @dataclass
@@ -194,9 +202,9 @@ class EntityExtractionConfig:
     host: str = "localhost"
     port: int = 8001
     url: str = ""
-    model: str = "fastino/gliner2-base-v1"
+    model: str = "knowledgator/gliner-bi-base-v2.0"
     device: str = "cuda"
-    batch_size: int = 8
+    batch_size: int = 32
     confidence_threshold: float = 0.5
     include_spans: bool = True
     max_entities_per_chunk: int = 50
@@ -320,6 +328,8 @@ class OracleConfig:
     nats: NATSConfig = field(default_factory=NATSConfig)
     litellm: LiteLLMConfig = field(default_factory=LiteLLMConfig)
     neo4j: Neo4jConfig = field(default_factory=Neo4jConfig)
+    falkordb: FalkorDBConfig = field(default_factory=FalkorDBConfig)
+    graph_database_backend: str = "falkordb"
     qdrant: QdrantConfig = field(default_factory=QdrantConfig)
     embedding: EmbeddingConfig = field(default_factory=EmbeddingConfig)
     entity_extraction: EntityExtractionConfig = field(default_factory=EntityExtractionConfig)
@@ -453,6 +463,11 @@ class ConfigManager:
             ("ORACLE_QDRANT_PORT",): (["qdrant", "port"], int),
             ("ORACLE_QDRANT_API_KEY",): (["qdrant", "api_key"], None),
             ("ORACLE_NEO4J_URI",): (["neo4j", "uri"], None),
+            ("GRAPH_DATABASE_BACKEND",): (["graph_database_backend"], None),
+            ("FALKORDB_HOST",): (["falkordb", "host"], None),
+            ("FALKORDB_PORT",): (["falkordb", "port"], int),
+            ("FALKORDB_PASSWORD",): (["falkordb", "password"], None),
+            ("FALKORDB_GRAPH_NAME",): (["falkordb", "graph_name"], None),
             ("ORACLE_TEI_URL",): (["embedding", "url"], None),
             ("ORACLE_GLINER_URL",): (["entity_extraction", "url"], None),
             ("GROQ_API_KEY",): (["groq", "api_key"], None),
@@ -620,6 +635,8 @@ class ConfigManager:
             nats=_safe(NATSConfig, d.get("nats", {})),
             litellm=_safe(LiteLLMConfig, d.get("litellm", {})),
             neo4j=_safe(Neo4jConfig, d.get("neo4j", {})),
+            falkordb=_safe(FalkorDBConfig, d.get("falkordb", {})),
+            graph_database_backend=d.get("graph_database_backend", "falkordb"),
             qdrant=_safe(QdrantConfig, d.get("qdrant", {})),
             embedding=_safe(EmbeddingConfig, d.get("embedding", {})),
             entity_extraction=_safe(EntityExtractionConfig, d.get("entity_extraction", {})),
@@ -647,6 +664,8 @@ class ConfigManager:
             "nats": {f.name: getattr(config.nats, f.name) for f in fields(NATSConfig)},
             "litellm": {f.name: getattr(config.litellm, f.name) for f in fields(LiteLLMConfig)},
             "neo4j": {f.name: getattr(config.neo4j, f.name) for f in fields(Neo4jConfig)},
+            "falkordb": {f.name: getattr(config.falkordb, f.name) for f in fields(FalkorDBConfig)},
+            "graph_database_backend": config.graph_database_backend,
             "qdrant": {f.name: getattr(config.qdrant, f.name) for f in fields(QdrantConfig)},
             "embedding": {f.name: getattr(config.embedding, f.name) for f in fields(EmbeddingConfig)},
             "entity_extraction": {f.name: getattr(config.entity_extraction, f.name) for f in fields(EntityExtractionConfig)},

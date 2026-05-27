@@ -280,18 +280,39 @@ class FileDiscoveryWorker:
         suffix = path.suffix.lower()
         return self._file_type_map.get(suffix, DocumentType.UNKNOWN)
     
-    def _matches_pattern(self, path: Path, patterns: List[str]) -> bool:
+    def _matches_pattern(self, path: Path, patterns: List[Any], original_patterns: Optional[List[str]] = None) -> bool:
         """
         Check if a path matches any of the given patterns.
         
         Args:
             path: Path to check
             patterns: List of compiled patterns (regex objects)
+            original_patterns: Optional list of original string glob patterns
             
         Returns:
             True if path matches any pattern
         """
-        return any(pattern.match(path.name) for pattern in patterns)
+        if original_patterns:
+            try:
+                rel_path = path.relative_to(self.corpus_path)
+            except ValueError:
+                rel_path = path
+            
+            for p in original_patterns:
+                if rel_path.match(p) or path.match(p) or fnmatch.fnmatch(path.name, p) or fnmatch.fnmatch(str(rel_path), p):
+                    return True
+            return False
+
+        try:
+            rel_path_str = str(path.relative_to(self.corpus_path))
+        except ValueError:
+            rel_path_str = str(path)
+        
+        path_str = str(path)
+        for pattern in patterns:
+            if pattern.match(path.name) or pattern.match(rel_path_str) or pattern.match(path_str):
+                return True
+        return False
     
     def _should_include_file(self, path: Path, stat: Optional[os.stat_result] = None) -> bool:
         """
@@ -336,12 +357,12 @@ class FileDiscoveryWorker:
         
         # Check include patterns
         if self._compiled_include_patterns:
-            if not self._matches_pattern(path, self._compiled_include_patterns):
+            if not self._matches_pattern(path, self._compiled_include_patterns, self.include_patterns):
                 return False
         
         # Check exclude patterns
         if self._compiled_exclude_patterns:
-            if self._matches_pattern(path, self._compiled_exclude_patterns):
+            if self._matches_pattern(path, self._compiled_exclude_patterns, self.exclude_patterns):
                 logger.debug(f"Skipping {path}: matches exclude pattern")
                 return False
         

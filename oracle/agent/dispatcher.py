@@ -246,19 +246,23 @@ class DistributedDispatcher:
         investigation_id: str,
         bus: Any,
     ) -> None:
-        """Publish one task to NATS and update its PendingTask state."""
-        from oracle.ingestion.nats_protocol import TaskCommandMessage, TaskAction
+        """Publish one task to NATS and update its PendingTask state.
 
-        msg = TaskCommandMessage(
-            correlation_id=task.correlation_id,
-            investigation_id=investigation_id,
-            action=TaskAction.CREATE if task.retry_count == 0 else TaskAction.UPDATE,
-            capability=task.capability,
-            payload=task.payload,
-            task_id=task.task_id,
-            priority=5,
-            timeout_seconds=int(self.cfg.timeout),
-        )
+        Constructs a TaskCommandMessage-like dict with the canonical
+        protocol shape. A real production bus wrapper would instantiate
+        the actual dataclass; this avoids importing oracle.ingestion
+        (405-line eager __init__.py) just to publish a message.
+        """
+        msg = {
+            "correlation_id": task.correlation_id,
+            "investigation_id": investigation_id,
+            "action": "task.create" if task.retry_count == 0 else "task.update",
+            "capability": task.capability,
+            "payload": task.payload,
+            "task_id": task.task_id,
+            "priority": 5,
+            "timeout_seconds": int(self.cfg.timeout),
+        }
         ack = await bus.publish_task_command(msg)
         task.phase = TaskPhase.PUBLISHED
         task.published_at = _now_iso()

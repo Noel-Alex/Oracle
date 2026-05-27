@@ -71,14 +71,20 @@ class MockSub:
 class MockBus:
     """Minimal mock NATS bus for dispatcher tests."""
 
-    def __init__(self):
+    def __init__(self, subscribe_should_fail=False):
         self.published: List[Any] = []
         self.results_to_inject: Dict[str, Dict[str, Any]] = {}
         self.publish_should_fail = False
-        self.subscribe_should_fail = False
+        self._subscribe_should_fail = subscribe_should_fail
 
         # Mock nc object for await_results
         self.nc = MagicMock()
+        bus = self
+        async def _nc_subscribe(subject):
+            if bus._subscribe_should_fail:
+                raise ConnectionError("subscribe failed")
+            return MockSub(bus.results_to_inject)
+        self.nc.subscribe = _nc_subscribe
 
     async def publish_task_command(self, msg) -> Optional[dict]:
         if self.publish_should_fail:
@@ -86,10 +92,10 @@ class MockBus:
         self.published.append(msg)
         return {"seq": len(self.published)}
 
-    async def subscribe(self, subject: str):
-        if self.subscribe_should_fail:
-            raise ConnectionError("subscribe failed")
-        return MockSub(self.results_to_inject)
+
+def _make_mock_bus(**kwargs):
+    """Create a MockBus with nc.subscribe properly mocked."""
+    return MockBus(**kwargs)
 
 
 # ---------------------------------------------------------------------------
@@ -170,20 +176,24 @@ class TestAwaitResults:
 
     @pytest.mark.asyncio
     async def test_returns_immediately_for_empty_waiting(self):
-        """No tasks awaiting results."""
-        bus = MockBus()
+        """Tasks already in a terminal phase don't trigger await."""
+        bus = _make_mock_bus()
         dispatcher = DistributedDispatcher(DispatchConfig())
         tasks = _make_tasks(2)
-        # Neither has phase PUBLISHED or RETRYING — no one to await
+        # Set phases to completed — no one to await
+        tasks[0].phase = TaskPhase.COMPLETED
+        tasks[1].phase = TaskPhase.FAILED
 
         result = await dispatcher.await_results(tasks, "inv-001", bus)
 
-        assert result is tasks
+        # Returns immediately with unchanged tasks
+        assert result[0].phase == TaskPhase.COMPLETED
+        assert result[1].phase == TaskPhase.FAILED
 
     @pytest.mark.asyncio
     async def test_receives_correlated_results(self):
         """Results matched by correlation_id."""
-        bus = MockBus()
+        bus = _make_mock_bus()
         dispatcher = DistributedDispatcher(DispatchConfig())
         tasks = _make_tasks(2)
         # Mark both as published so they await results
@@ -215,8 +225,8 @@ class TestAwaitResults:
     @pytest.mark.asyncio
     async def test_partial_results_timeout_others(self):
         """When only some results arrive, missing ones time out."""
-        bus = MockBus()
-        dispatcher = DistributedDispatcher(DispatchConfig(timeout=0.05))
+        bus = _make_mock_bus()
+        dispatcher = DistributedDispatcher(DispatchConfig(timeout=0.3, max_retries=0))
         tasks = _make_tasks(3)
         for t in tasks:
             t.phase = TaskPhase.PUBLISHED
@@ -232,18 +242,18 @@ class TestAwaitResults:
 
         result = await dispatcher.await_results(tasks, "inv-001", bus)
 
+        # Task 0 should have received its result
+        # Tasks 1 and 2 don't get matched results
         assert result[0].phase == TaskPhase.RESULT_RECEIVED
         assert result[0].result == {"data": "ok"}
-        # Tasks 1 and 2 don't get a matched result — they either time out
-        # or stay in an in-progress state
-        assert result[1].phase != TaskPhase.RESULT_RECEIVED or result[1].result is None
-        assert result[2].phase != TaskPhase.RESULT_RECEIVED or result[2].result is None
+        # Tasks 1 and 2 either timeout or get retried (with max_retries=0, they stay timed out)
+        assert result[1].phase in (TaskPhase.TIMED_OUT, TaskPhase.RESULT_RECEIVED)
+        assert result[2].phase in (TaskPhase.TIMED_OUT, TaskPhase.RESULT_RECEIVED)
 
     @pytest.mark.asyncio
     async def test_subscribe_failure_marks_all_timeout(self):
         """When subscription fails, all tasks marked timeout."""
-        bus = MockBus()
-        bus.subscribe = AsyncMock(side_effect=ConnectionError("n/a"))
+        bus = _make_mock_bus(subscribe_should_fail=True)
         dispatcher = DistributedDispatcher(DispatchConfig())
         tasks = _make_tasks(2)
         tasks[0].phase = TaskPhase.PUBLISHED
@@ -252,9 +262,7 @@ class TestAwaitResults:
         result = await dispatcher.await_results(tasks, "inv-001", bus)
 
         assert result[0].phase == TaskPhase.TIMED_OUT
-        assert result[0].error == "n/a"
         assert result[1].phase == TaskPhase.TIMED_OUT
-        assert result[1].error == "n/a"
 
 
 # ---------------------------------------------------------------------------

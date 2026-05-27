@@ -1,0 +1,682 @@
+/* ═══════════════════════════════════════════════════════════════
+   WorkersPage – Premium Glassmorphism Styles
+   ═══════════════════════════════════════════════════════════════ */
+
+/* ── Page Header ──────────────────────────────────────────────── */
+.workers-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  padding: var(--space-5) var(--space-6);
+  background: var(--bg-surface);
+  backdrop-filter: blur(20px) saturate(1.5);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xl);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  margin-bottom: var(--space-6);
+}
+
+.workers-header-left {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 180px;
+}
+
+.workers-header-title {
+  font-size: 1.125rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.workers-header-subtitle {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  font-family: var(--mono);
+}
+
+.workers-header-counters {
+  display: flex;
+  gap: var(--space-5);
+  margin-left: auto;
+}
+
+.workers-counter {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.workers-counter-value {
+  font-size: 1.5rem;
+  font-weight: 700;
+  font-family: var(--mono);
+  line-height: 1;
+  color: var(--text-primary);
+}
+
+.workers-counter-label {
+  font-size: 0.6rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+/* Reuse the pulsing dot from ingestion */
+.workers-status-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  position: relative;
+}
+
+.workers-status-dot::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  background: inherit;
+  opacity: 0.3;
+  animation: workers-dot-pulse 2s ease-in-out infinite;
+}
+
+@keyframes workers-dot-pulse {
+  0%, 100% { transform: scale(1); opacity: 0.3; }
+  50%      { transform: scale(1.6); opacity: 0; }
+}
+
+.workers-status-dot--running { background: var(--success); }
+.workers-status-dot--idle    { background: var(--text-muted); }
+.workers-status-dot--degraded { background: var(--warning); }
+.workers-status-dot--error   { background: var(--error); }
+.workers-status-dot--standby { background: var(--text-muted); }
+
+/* ── Swarm Topology SVG ──────────────────────────────────────── */
+.workers-grid-top {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
+}
+
+.workers-card {
+  background: var(--bg-surface);
+  backdrop-filter: blur(20px) saturate(1.5);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  overflow: hidden;
+  transition: border-color var(--transition-normal), box-shadow var(--transition-normal);
+}
+
+.workers-card:hover {
+  border-color: var(--border-glow);
+  box-shadow: 0 8px 40px rgba(99, 102, 241, 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.workers-card-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--border);
+}
+
+.workers-card-title {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+  flex: 1;
+}
+
+.workers-card-body {
+  padding: var(--space-4) var(--space-5);
+}
+
+/* Topology SVG enhancements */
+.topology-svg {
+  width: 100%;
+  max-height: 280px;
+}
+
+.topology-link {
+  stroke-width: 2;
+  transition: stroke-opacity var(--transition-normal);
+}
+
+.topology-link--dashed {
+  stroke-dasharray: 6 3;
+}
+
+/* Animated particles on topology lines */
+@keyframes topo-particle-flow {
+  0%   { offset-distance: 0%; opacity: 0; }
+  15%  { opacity: 1; }
+  85%  { opacity: 1; }
+  100% { offset-distance: 100%; opacity: 0; }
+}
+
+.topo-particle {
+  r: 2.5;
+  filter: drop-shadow(0 0 3px currentColor);
+  animation: topo-particle-flow 2.5s linear infinite;
+  will-change: offset-distance, opacity;
+}
+
+.topo-particle:nth-child(2) { animation-delay: 0.8s; }
+.topo-particle:nth-child(3) { animation-delay: 1.6s; }
+
+/* Topology node rectangles */
+.topo-node-rect {
+  rx: 8;
+  fill: var(--bg-tertiary);
+  stroke: var(--border);
+  stroke-width: 1;
+  transition: stroke var(--transition-normal), filter var(--transition-normal);
+}
+
+.topo-node-rect:hover {
+  stroke: var(--border-glow);
+  filter: drop-shadow(0 0 8px rgba(99, 102, 241, 0.2));
+}
+
+.topo-node-text {
+  fill: var(--text-primary);
+  font-size: 10px;
+  font-family: var(--mono);
+  text-anchor: middle;
+  dominant-baseline: central;
+  pointer-events: none;
+}
+
+/* Glowing node highlight */
+.topo-node-glow {
+  rx: 10;
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1;
+  opacity: 0;
+  filter: blur(4px);
+  transition: opacity var(--transition-normal);
+}
+
+.topo-node-rect:hover + .topo-node-glow {
+  opacity: 0.4;
+}
+
+/* ── Role Summary Bars ────────────────────────────────────────── */
+.role-summary-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.role-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.role-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 140px;
+  flex-shrink: 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.role-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.role-bar-track {
+  flex: 1;
+  height: 26px;
+  background: var(--bg-tertiary);
+  border-radius: 6px;
+  overflow: hidden;
+  display: flex;
+}
+
+.role-bar-segment {
+  height: 100%;
+  min-width: 2px;
+  transition: width 0.6s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  position: relative;
+}
+
+.role-bar-segment::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(255,255,255,0.1) 0%, transparent 100%);
+}
+
+.role-bar-segment--running  { background: var(--success); }
+.role-bar-segment--busy     { background: var(--accent); }
+.role-bar-segment--dead     { background: var(--error); }
+.role-bar-segment--draining { background: var(--text-muted); }
+
+.role-total {
+  width: 60px;
+  text-align: right;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  font-family: var(--mono);
+  flex-shrink: 0;
+}
+
+/* ── Worker Cards Grid ────────────────────────────────────────── */
+.workers-section {
+  margin-top: var(--space-4);
+}
+
+.workers-section-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--border);
+}
+
+.workers-section-title {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+}
+
+.worker-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+}
+
+.worker-card-v2 {
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  transition: border-color var(--transition-normal), transform var(--transition-normal), box-shadow var(--transition-normal);
+  will-change: transform;
+  position: relative;
+}
+
+.worker-card-v2:hover {
+  border-color: var(--border-glow);
+  transform: translateY(-3px);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.3), 0 0 20px rgba(99, 102, 241, 0.08);
+}
+
+/* Role-colored top border strip */
+.worker-card-top-strip {
+  height: 3px;
+  width: 100%;
+}
+
+.worker-card-inner {
+  padding: var(--space-4);
+}
+
+.worker-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: var(--space-3);
+}
+
+.worker-card-id {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-family: var(--mono);
+}
+
+.worker-card-role {
+  font-size: 0.7rem;
+  margin-top: 2px;
+}
+
+/* Worker status badge */
+.worker-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 10px;
+  border-radius: 9999px;
+  font-size: 0.65rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-family: var(--mono);
+}
+
+.worker-status-pulse {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: worker-badge-pulse 2s ease-in-out infinite;
+}
+
+@keyframes worker-badge-pulse {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.3; }
+}
+
+/* Resource mini bars */
+.worker-resources {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
+.worker-resource {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.worker-resource-label {
+  font-size: 0.6rem;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 600;
+}
+
+.worker-resource-bar {
+  height: 6px;
+  background: var(--bg-elevated);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.worker-resource-fill {
+  height: 100%;
+  border-radius: 3px;
+  transition: width 0.6s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  position: relative;
+}
+
+.worker-resource-fill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,0.15), transparent);
+}
+
+.worker-resource-fill--cpu { background: linear-gradient(90deg, var(--accent), var(--accent-blue)); }
+.worker-resource-fill--gpu { background: linear-gradient(90deg, var(--warning), var(--accent-amber)); }
+.worker-resource-fill--mem { background: linear-gradient(90deg, var(--success), var(--accent-cyan)); }
+
+.worker-card-footer {
+  display: flex;
+  justify-content: space-between;
+  margin-top: var(--space-3);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border);
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  font-family: var(--mono);
+}
+
+/* ── Abandoned Tasks ──────────────────────────────────────────── */
+.abandoned-section {
+  margin-top: var(--space-4);
+}
+
+.abandoned-card {
+  background: var(--bg-surface);
+  backdrop-filter: blur(20px) saturate(1.5);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5);
+  border: 1px solid rgba(244, 63, 94, 0.2);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  overflow: hidden;
+}
+
+.abandoned-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-5);
+  border-bottom: 1px solid rgba(244, 63, 94, 0.15);
+}
+
+.abandoned-title {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--error);
+  flex: 1;
+}
+
+.abandoned-count {
+  font-size: 0.7rem;
+  font-family: var(--mono);
+  color: var(--error);
+  opacity: 0.7;
+}
+
+.abandoned-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+}
+
+.abandoned-table th {
+  padding: var(--space-2) var(--space-4);
+  background: rgba(244, 63, 94, 0.04);
+  color: var(--text-muted);
+  font-size: 0.65rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 700;
+  text-align: left;
+  border-bottom: 1px solid rgba(244, 63, 94, 0.1);
+}
+
+.abandoned-table td {
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid rgba(244, 63, 94, 0.06);
+  vertical-align: middle;
+}
+
+.abandoned-table tbody tr {
+  transition: background var(--transition-fast);
+}
+
+.abandoned-table tbody tr:hover {
+  background: rgba(244, 63, 94, 0.04);
+}
+
+.abandoned-worker-id {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.abandoned-task-id {
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  color: var(--text-secondary);
+}
+
+.abandoned-time {
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 0.7rem;
+}
+
+/* ── Empty State ──────────────────────────────────────────────── */
+.workers-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-10);
+  text-align: center;
+  background: var(--bg-surface);
+  backdrop-filter: blur(20px) saturate(1.5);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.3);
+}
+
+.workers-empty-icon {
+  color: var(--text-muted);
+  opacity: 0.4;
+  margin-bottom: var(--space-4);
+}
+
+.workers-empty-title {
+  font-size: 1.1rem;
+  color: var(--text-secondary);
+  margin-bottom: var(--space-2);
+}
+
+.workers-empty-desc {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  max-width: 400px;
+}
+
+.workers-empty-code {
+  display: inline-block;
+  margin-top: var(--space-2);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  color: var(--accent);
+}
+
+.workers-empty-text {
+  color: var(--text-muted);
+  font-style: italic;
+  font-size: 0.85rem;
+  padding: var(--space-4);
+  text-align: center;
+}
+
+/* ── Responsive ───────────────────────────────────────────────── */
+@media (max-width: 1024px) {
+  .workers-header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .workers-header-counters {
+    margin-left: 0;
+    flex-wrap: wrap;
+  }
+  .workers-grid-top {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ============================================================
+   WorkersPage — Light Glassmorphism & Soft Colors Overrides
+   ============================================================ */
+
+/* Light glassmorphism cards */
+.workers-header,
+.workers-card,
+.abandoned-card,
+.workers-empty {
+  background: rgba(255, 255, 255, 0.45) !important;
+  backdrop-filter: blur(24px) saturate(1.6) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(1.6) !important;
+  border: 1px solid rgba(255, 255, 255, 0.6) !important;
+  box-shadow: 0 8px 32px rgba(38, 22, 27, 0.04),
+              inset 0 1px 0 rgba(255, 255, 255, 0.4) !important;
+  color: var(--text-primary) !important;
+}
+
+.workers-header:hover,
+.workers-card:hover,
+.abandoned-card:hover {
+  border-color: rgba(230, 0, 126, 0.3) !important;
+  box-shadow: 0 12px 40px rgba(230, 0, 126, 0.08),
+              inset 0 1px 0 rgba(255, 255, 255, 0.5) !important;
+}
+
+/* Worker individual cards */
+.worker-card-v2 {
+  background: rgba(255, 255, 255, 0.55) !important;
+  border: 1px solid rgba(26, 115, 232, 0.15) !important;
+  box-shadow: 0 4px 12px rgba(26, 115, 232, 0.03) !important;
+}
+
+.worker-card-v2:hover {
+  border-color: var(--accent-blue) !important;
+  box-shadow: 0 8px 24px rgba(26, 115, 232, 0.08) !important;
+  transform: translateY(-2px) !important;
+}
+
+/* Swarm Topology SVG adjustments */
+.topo-node-rect {
+  fill: rgba(255, 255, 255, 0.7) !important;
+  stroke: rgba(26, 115, 232, 0.2) !important;
+  stroke-width: 1.5px !important;
+}
+
+.topo-node-rect:hover {
+  stroke: var(--accent-blue) !important;
+  filter: drop-shadow(0 0 8px rgba(26, 115, 232, 0.15)) !important;
+}
+
+/* Topology node text */
+.topo-node-text {
+  fill: var(--text-primary) !important;
+  font-weight: 600 !important;
+}
+
+/* Particles strictly hot pink */
+.topo-particle {
+  fill: #e6007e !important;
+  color: #e6007e !important;
+  filter: drop-shadow(0 0 4px #e6007e) !important;
+}
+
+/* Role bar track and segments */
+.role-bar-track {
+  background: rgba(255, 255, 255, 0.8) !important;
+  border: 1px solid rgba(26, 115, 232, 0.1) !important;
+}
+
+/* Tables styling */
+.abandoned-table th {
+  background: rgba(244, 63, 94, 0.05) !important;
+  color: var(--error) !important;
+  border-bottom: 2px solid rgba(244, 63, 94, 0.15) !important;
+}
+
+.abandoned-table td {
+  border-bottom: 1px solid rgba(244, 63, 94, 0.05) !important;
+}
+
+.abandoned-table tbody tr:hover {
+  background: rgba(244, 63, 94, 0.04) !important;
+}

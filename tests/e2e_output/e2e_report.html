@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ORACLE Investigation Report</title>
+<style>
+  :root {
+    --bg: #0e0e11; --surface: #16161a; --border: #232328;
+    --text: #e2e2e6; --muted: #8b8b95; --accent: #3dd9b6;
+    --accent2: #a78dfa; --danger: #ef4444; --warning: #f59e0b;
+    --success: #22c55e; --radius: 8px;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    'Helvetica Neue', sans-serif; background: var(--bg); color: var(--text);
+    line-height: 1.6; padding: 2rem; max-width: 900px; margin: 0 auto; }
+  h1 { font-size: 1.75rem; font-weight: 600; color: var(--accent);
+    margin-bottom: 1rem; padding-bottom: 0.5rem; border-bottom: 2px solid var(--border); }
+  h2 { font-size: 1.35rem; font-weight: 600; color: var(--accent2);
+    margin: 2rem 0 1rem; padding-bottom: 0.4rem; border-bottom: 1px solid var(--border); }
+  h3 { font-size: 1.1rem; font-weight: 600; margin: 1rem 0 0.5rem; color: var(--text); }
+  p, li { margin-bottom: 0.5rem; }
+  ul { padding-left: 1.5rem; }
+  code { font-family: 'SF Mono', Consolas, monospace; background: var(--surface);
+    padding: 0.1rem 0.4rem; border-radius: 4px; font-size: 0.9em; }
+  blockquote { border-left: 3px solid var(--accent); padding-left: 1rem;
+    margin: 1rem 0; color: var(--muted); }
+  .card { background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 1.25rem; margin: 1rem 0; }
+  .card-header { display: flex; justify-content: space-between;
+    align-items: center; margin-bottom: 0.75rem; }
+  .badge { display: inline-block; padding: 0.15rem 0.5rem; border-radius: 12px;
+    font-size: 0.75rem; font-weight: 600; margin-right: 0.25rem; }
+  .badge-high { background: rgba(34,197,94,0.15); color: var(--success); }
+  .badge-medium { background: rgba(245,158,11,0.15); color: var(--warning); }
+  .badge-low { background: rgba(239,68,68,0.15); color: var(--danger); }
+  .badge-critical { background: rgba(239,68,68,0.3); color: var(--danger); }
+  .badge-very_high { background: rgba(34,197,94,0.3); color: var(--success); }
+  .badge-status { background: rgba(61,217,182,0.15); color: var(--accent); }
+  .badge-draft { background: rgba(139,139,149,0.2); color: var(--muted); }
+  .meta-grid { display: grid; grid-template-columns: repeat(auto-fill,
+    minmax(180px, 1fr)); gap: 0.75rem; margin: 1rem 0; }
+  .meta-item { background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 0.75rem; }
+  .meta-item .label { color: var(--muted); font-size: 0.8rem; }
+  .meta-item .value { color: var(--text); font-weight: 500; }
+  .provenance { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin: 0.5rem 0; }
+  .prov-node { background: var(--bg); border: 1px solid var(--border);
+    padding: 0.2rem 0.5rem; border-radius: 4px; font-size: 0.85em; }
+  .prov-arrow { color: var(--muted); }
+  .severity-bar { height: 3px; border-radius: 2px; margin-top: 0.5rem; }
+  .severity-critical .severity-bar { background: var(--danger); height: 5px; }
+  .severity-high .severity-bar { background: var(--warning); height: 4px; }
+  .severity-medium .severity-bar { background: #8b8b95; height: 3px; }
+  .severity-low .severity-bar { background: var(--success); height: 2px; }
+  hr { border-color: var(--border); margin: 2rem 0; }
+  @media print {
+    body { background: #fff; color: #111; padding: 0; max-width: 100%; }
+    .card { border: 1px solid #ddd; }
+    h1, h2 { color: #111; }
+  }
+</style>
+</head>
+<body>
+
+<h1>ORACLE Investigation Report</h1>
+<div class="meta-grid">
+<div class="meta-item"><div class="label">Question</div><div class="value">E2E test investigation</div></div>
+<div class="meta-item"><div class="label">Report ID</div><div class="value"><code>6b6842227a2b4874</code></div></div>
+<div class="meta-item"><div class="label">Investigation</div><div class="value"><code>e2e-report-test</code></div></div>
+<div class="meta-item"><div class="label">Status</div><div class="value"><span class="badge badge-status">pending</span></div></div>
+<div class="meta-item"><div class="label">Total Claims</div><div class="value">2</div></div>
+<div class="meta-item"><div class="label">Evidence Items</div><div class="value">2</div></div>
+<div class="meta-item"><div class="label">Citations</div><div class="value">2</div></div>
+<div class="meta-item"><div class="label">Generated</div><div class="value">2026-05-14 16:05</div></div>
+</div>
+<h2>Executive Summary</h2>
+<p>This report addresses the following question: &quot;E2E test investigation&quot; Investigation status: InvestigationStatus.PENDING. 2 claims derived from investigation, 0 with high confidence (&gt;= 0.70). No active contradictions detected.</p>
+<h2>Methodology</h2>
+<p>This report was generated by the ORACLE distributed investigation system. Claims are derived from evidence collected by swarm agents during investigation. Each major claim links back to source chunks through provenance chains. Confidence scores are calculated using evidence weighting and contradiction penalties.</p>
+<h2>Claims</h2>
+<div class="card">
+<div class="card-header">
+<h3>Claim 1</h3>
+<div><span class="badge badge-high">High (0.62)</span> <span class="badge badge-validated">validated</span></div>
+</div>
+<p>Finding from Einstein developed relativity at Swiss Patent Office in Bern</p>
+<ul>
+<li>Einstein developed relativity at Swiss Patent Office in Bern</li>
+</ul>
+</div>
+<div class="card">
+<div class="card-header">
+<h3>Claim 2</h3>
+<div><span class="badge badge-high">High (0.62)</span> <span class="badge badge-validated">validated</span></div>
+</div>
+<p>Finding from Berlin Wall fell November 9, 1989; reunification October 3, 1990</p>
+<ul>
+<li>Berlin Wall fell November 9, 1989; reunification October 3, 1990</li>
+</ul>
+</div>
+<h2>Evidence Appendix</h2>
+<div class="card">
+<h3><code>ev-einstein</code></h3>
+<p><strong>Source:</strong> <code>einstein_bio.txt</code> | <strong>Confidence</strong> 0.50</p>
+<p>Einstein developed relativity at Swiss Patent Office in Bern</p>
+</div>
+<div class="card">
+<h3><code>ev-berlin</code></h3>
+<p><strong>Source:</strong> <code>berlin_wall.txt</code> | <strong>Confidence</strong> 0.50</p>
+<p>Berlin Wall fell November 9, 1989; reunification October 3, 1990</p>
+</div>
+<h2>Citations</h2>
+<div class="card"><a id="cite-cit-ev-e"></a>
+<h3>Auto-generated citation</h3>
+<p><strong>Source:</strong> <code>einstein_bio.txt</code></p>
+</div>
+<div class="card"><a id="cite-cit-ev-b"></a>
+<h3>Auto-generated citation</h3>
+<p><strong>Source:</strong> <code>berlin_wall.txt</code></p>
+</div>
+<hr>
+<p style="color: var(--muted); font-size: 0.85rem">
+  Generated by ORACLE Report Engine v1.0 | 0ms |
+  Claims: 2 | Contradictions: 0 (active: 0)
+</p>
+</body>
+</html>

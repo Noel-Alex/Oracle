@@ -302,8 +302,8 @@ class PoolManager:
 
         # Record health probe latency
         try:
-            from oracle.telemetry.metrics import get_registry
-            reg = get_registry()
+            from oracle.telemetry.metrics import get_metrics_collector
+            reg = get_metrics_collector()
             reg.health_check(rec.role, probe_duration)
         except Exception:
             pass

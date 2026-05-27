@@ -26,9 +26,18 @@ logger = logging.getLogger(__name__)
 # Node functions
 # ---------------------------------------------------------------------------
 
-def planner_node(state: dict) -> dict:
+def _get(state: Any, key: str, default: Any = None) -> Any:
+    """Helper to get key from state whether it is a dict or a dataclass/object."""
+    if isinstance(state, dict):
+        return state.get(key, default)
+    val = getattr(state, key, default)
+    # If the default value was returned because it was missing or was None, return default
+    return default if val is None else val
+
+
+def planner_node(state: Any) -> dict:
     """Parse the user question and create an investigation plan."""
-    question = state.get("question", "")
+    question = _get(state, "question", "")
     plan = [
         "search_corpus",
         "extract_entities",
@@ -40,7 +49,7 @@ def planner_node(state: dict) -> dict:
     return {"plan": plan, "status": "planning"}
 
 
-def dispatcher_node(state: dict) -> dict:
+async def dispatcher_node(state: Any) -> dict:
     """Dispatch sub-tasks to swarm workers via NATS (or local fallback).
 
     Creates PendingTask records, publishes them to NATS JetStream, and
@@ -55,10 +64,10 @@ def dispatcher_node(state: dict) -> dict:
         TaskPhase,
     )
 
-    plan = state.get("plan", [])
-    existing_tasks = state.get("tasks", [])
-    question = state.get("question", "")
-    investigation_id = state.get("investigation_id", "investigation")
+    plan = _get(state, "plan", [])
+    existing_tasks = _get(state, "tasks", [])
+    question = _get(state, "question", "")
+    investigation_id = _get(state, "investigation_id", "investigation")
 
     cfg = DispatchConfig.from_env()
     dispatcher = DistributedDispatcher(cfg)
@@ -78,21 +87,15 @@ def dispatcher_node(state: dict) -> dict:
 
     if cfg.local_fallback:
         # Skip NATS entirely — execute locally via tool registry
-        loop = _get_or_create_loop()
-        completed = loop.run_until_complete(
-            dispatcher.execute_local(pending)
-        )
+        completed = await dispatcher.execute_local(pending)
     else:
         # Try NATS; fall back to local on connection failure
-        completed = _dispatch_and_collect_nats(
+        completed = await _dispatch_and_collect_nats(
             dispatcher, pending, investigation_id, existing_tasks
         )
         if completed is None:
             # NATS unavailable — fallback
-            loop = _get_or_create_loop()
-            completed = loop.run_until_complete(
-                dispatcher.execute_local(pending)
-            )
+            completed = await dispatcher.execute_local(pending)
 
     # Convert to dict representation for checkpointing
     task_dicts = dispatcher.pending_to_state(completed)
@@ -126,18 +129,18 @@ def dispatcher_node(state: dict) -> dict:
     }
 
 
-def executor_node(state: dict) -> dict:
+def executor_node(state: Any) -> dict:
     """Legacy placeholder — functionality merged into dispatcher_node.
 
     Kept for backward compatibility; returns state unchanged so
     existing graph definitions that include this node still work.
     """
-    return {"status": state.get("status", "executing")}
+    return {"status": _get(state, "status", "executing")}
 
 
-def synthesizer_node(state: dict) -> dict:
+def synthesizer_node(state: Any) -> dict:
     """Synthesize findings into claims with provenance."""
-    evidence = state.get("evidence", [])
+    evidence = _get(state, "evidence", [])
     claims = []
     citations = []
     provenance = []
@@ -169,16 +172,16 @@ def synthesizer_node(state: dict) -> dict:
     }
 
 
-def challenger_node(state: dict) -> dict:
+def challenger_node(state: Any) -> dict:
     """Challenge the synthesized claims."""
-    claims = state.get("claims", [])
+    claims = _get(state, "claims", [])
     challenged = []
     for claim in claims:
         challenged.append({**claim, "status": "validated", "confidence": 0.8})
     return {"claims": challenged, "status": "challenging"}
 
 
-def completer_node(state: dict) -> dict:
+def completer_node(state: Any) -> dict:
     """Mark investigation as complete."""
     return {"status": "complete"}
 
@@ -266,35 +269,28 @@ async def create_graph_from_env(max_connections: int = 10):
 # Internal helpers
 # ---------------------------------------------------------------------------
 
-def _get_or_create_loop() -> asyncio.AbstractEventLoop:
-    """Get an async event loop, creating one if needed (for sync→bridge)."""
-    try:
-        return asyncio.get_event_loop()
-    except RuntimeError:
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        return loop
-
-
-def _dispatch_and_collect_nats(dispatcher, pending, investigation_id, existing_tasks):
+async def _dispatch_and_collect_nats(dispatcher, pending, investigation_id, existing_tasks):
     """Try to dispatch via NATS and await results. Returns None on failure."""
-    from oracle.ingestion.nats_protocol import OracleNATSBus, NatsConfig
+    from oracle.ingestion.nats_protocol import OracleNATSBus, load_nats_config
 
     cfg = dispatcher.cfg
-    loop = _get_or_create_loop()
 
     try:
-        bus = OracleNATSBus(NatsConfig(url=cfg.nats_url))
-    except Exception:
-        logger.warning("nats_bus_init_error url=%s", cfg.nats_url)
+        nats_cfg = load_nats_config()
+        if cfg.nats_url:
+            nats_cfg.url = cfg.nats_url
+        bus = OracleNATSBus(nats_cfg)
+        await bus.connect()
+    except Exception as e:
+        logger.warning("nats_bus_init_error url=%s error=%s", cfg.nats_url, e)
         return None
 
     try:
-        completed = loop.run_until_complete(
-            _dispatch_and_collect(dispatcher, pending, investigation_id, bus)
-        )
+        completed = await _dispatch_and_collect(dispatcher, pending, investigation_id, bus)
         return completed
     except Exception as exc:
+        import traceback
+        traceback.print_exc()
         logger.warning("nats_dispatch_error error=%s", exc)
         return None
 

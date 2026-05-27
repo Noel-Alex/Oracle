@@ -212,7 +212,7 @@ class IngestionLedger:
         Max connections in the auto-created pool (default 10).
     """
 
-    STAGES = ["parse", "chunk", "embed", "extract", "graph"]
+    STAGES = ["parse", "chunk", "extract", "embed", "qdrant", "graph"]
 
     def __init__(
         self,
@@ -264,6 +264,15 @@ class IngestionLedger:
 
     async def _create_tables(self) -> None:
         """Idempotent table creation. Safe to call on every startup."""
+        async with self._pool.connection() as conn:
+            c = _AsyncConn(conn)
+            # Check if table already exists to avoid concurrent DDL locks (AccessExclusiveLock)
+            exists = await c.fetchval(
+                "SELECT EXISTS (SELECT FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ingestion_ledger')"
+            )
+            if exists:
+                return
+
         ddl = """
         CREATE TABLE IF NOT EXISTS ingestion_ledger (
             id              TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
@@ -679,6 +688,36 @@ class IngestionLedger:
 
             row = await c.fetchrow(query, vals)
 
+            if row:
+                # Update overall ingestion_ledger status based on stage updates
+                if status == StageStatus.RUNNING.value:
+                    await c.execute(
+                        """
+                        UPDATE ingestion_ledger
+                        SET status = 'in_progress', updated_at = NOW()
+                        WHERE id = %s AND status NOT IN ('complete', 'failed')
+                        """,
+                        (ledger_id,),
+                    )
+                elif status == StageStatus.FAILED.value:
+                    await c.execute(
+                        """
+                        UPDATE ingestion_ledger
+                        SET status = 'failed', last_error = %s, worker_id = %s, updated_at = NOW()
+                        WHERE id = %s
+                        """,
+                        (error, worker_id, ledger_id),
+                    )
+                elif status == StageStatus.COMPLETE.value and stage == 'graph':
+                    await c.execute(
+                        """
+                        UPDATE ingestion_ledger
+                        SET status = 'complete', worker_id = %s, updated_at = NOW()
+                        WHERE id = %s
+                        """,
+                        (worker_id, ledger_id),
+                    )
+
         return self._row_to_stage(row)
 
     async def get_stage_status(
@@ -710,9 +749,10 @@ class IngestionLedger:
                     CASE ls.stage
                         WHEN 'parse' THEN 1
                         WHEN 'chunk' THEN 2
-                        WHEN 'embed' THEN 3
-                        WHEN 'extract' THEN 4
-                        WHEN 'graph' THEN 5
+                        WHEN 'extract' THEN 3
+                        WHEN 'embed' THEN 4
+                        WHEN 'qdrant' THEN 5
+                        WHEN 'graph' THEN 6
                     END
                 """,
                 (file_path,),

@@ -329,18 +329,18 @@ class DocumentParser:
                 from docling.datamodel import asr_model_specs
                 from docling.datamodel.base_models import InputFormat
                 from docling.datamodel.pipeline_options import (
-                    AsrPipelineOptions, PdfPipelineOptions, smolvlm_picture_description
+                    AsrPipelineOptions, PdfPipelineOptions
                 )
                 from docling.document_converter import AudioFormatOption, PdfFormatOption
                 from docling.pipeline.asr_pipeline import AsrPipeline
                 
-                # Build converter with ASR and picture description options
+                # Build converter with ASR options
                 asr_options = AsrPipelineOptions()
                 asr_options.asr_options = asr_model_specs.WHISPER_TURBO
                 
                 pdf_options = PdfPipelineOptions()
-                pdf_options.do_picture_description = True
-                pdf_options.picture_description_options = smolvlm_picture_description
+                pdf_options.do_ocr = False
+                pdf_options.do_picture_description = False
                 
                 converter = DocumentConverter(
                     format_options={
@@ -388,7 +388,7 @@ class DocumentParser:
             from docling.datamodel import asr_model_specs
             from docling.datamodel.base_models import InputFormat
             from docling.datamodel.pipeline_options import (
-                AsrPipelineOptions, PdfPipelineOptions, smolvlm_picture_description
+                AsrPipelineOptions, PdfPipelineOptions
             )
             from docling.document_converter import AudioFormatOption, PdfFormatOption
             from docling.pipeline.asr_pipeline import AsrPipeline
@@ -397,8 +397,8 @@ class DocumentParser:
             asr_options.asr_options = asr_model_specs.WHISPER_TURBO
             
             pdf_options = PdfPipelineOptions()
-            pdf_options.do_picture_description = True
-            pdf_options.picture_description_options = smolvlm_picture_description
+            pdf_options.do_ocr = False
+            pdf_options.do_picture_description = False
             
             converter = DocumentConverter(
                 format_options={
@@ -501,6 +501,7 @@ class DocumentParser:
             ParserTimeoutError: If parsing times out
             ParserLimitExceededError: If limits are exceeded
         """
+        file_path = str(file_path)
         # Check cancellation
         if self._cancelled:
             raise ParserCancelledError("Parsing was cancelled")
@@ -716,9 +717,20 @@ class DocumentParser:
             # Extract pages
             pages = []
             if hasattr(result.document, 'pages'):
-                for i, page in enumerate(result.document.pages):
-                    page_text = page.export_to_markdown()
-                    pages.append(page_text)
+                if isinstance(result.document.pages, dict):
+                    for page_num in sorted(result.document.pages.keys()):
+                        try:
+                            page_text = result.document.export_to_markdown(page_no=page_num)
+                            pages.append(page_text)
+                        except Exception as page_err:
+                            logger.warning("page_export_failed", page_num=page_num, error=str(page_err))
+                else:
+                    for i, page in enumerate(result.document.pages):
+                        try:
+                            page_text = page.export_to_markdown()
+                            pages.append(page_text)
+                        except Exception as page_err:
+                            logger.warning("page_export_failed", index=i, error=str(page_err))
             
             # Extract images
             images = []

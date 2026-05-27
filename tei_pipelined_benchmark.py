@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""
+TEI Pipelined Throughput Benchmark
+Tests hypothesis: conc=8-16 keeps GPU fed, eliminating idle time.
+"""
+import asyncio
+import time
+import sys
+from pathlib import Path
+
+sys.path.insert(0, "/home/nol/Documents/hermes-projects/oracle")
+
+from oracle.ingestion.chunking import ChunkingStrategy, SemanticChunker
+
+BIBLE = Path("/home/nol/Documents/hermes-projects/oracle/bible_kjv.txt")
+TEI_URL = "http://127.0.0.1:7997"
+
+
+async def get_chunks():
+    with open(BIBLE, "r", encoding="utf-8") as f:
+        text = f.read()
+    chunker = SemanticChunker(
+        strategy=ChunkingStrategy.SEMANTIC,
+        chunk_size=512,
+        chunk_overlap=64,
+        max_chunks=50000,
+    )
+    chunks = await chunker.chunk(text=text, document_id="bible_kjv")
+    return [c.text for c in chunks]
+
+
+async def bench_pipelined(chunks, batch_size, conc):
+    import httpx
+    batches = [chunks[i:i + batch_size] for i in range(0, len(chunks), batch_size)]
+    sem = asyncio.Semaphore(conc)
+    success, fail = 0, 0
+    start = time.perf_counter()
+
+    async def fire(batch):
+        async with sem:
+            try:
+                async with httpx.AsyncClient(timeout=120) as client:
+                    resp = await client.post(
+                        f"{TEI_URL}/embed",
+                        json={"inputs": batch},
+                        timeout=60,
+                    )
+                    resp.raise_for_status()
+                    return len(batch), True
+            except Exception:
+                return 0, False
+
+    results = await asyncio.gather(*[fire(b) for b in batches])
+    elapsed = time.perf_counter() - start
+    success = sum(count for count, ok in results if ok)
+    fail = sum(1 for count, ok in results if not ok)
+    return {
+        "batch_size": batch_size,
+        "conc": conc,
+        "success": success,
+        "fail": fail,
+        "elapsed": elapsed,
+        "throughput": success / elapsed if elapsed > 0 else 0,
+    }
+
+
+async def main():
+    print("=" * 70)
+    print("TEI PIPELINED THROUGHPUT (async gather + semaphore)")
+    print("=" * 70)
+    chunks = await get_chunks()
+    print(f"Chunks: {len(chunks)}")
+    configs = [
+        (256, 1),  # Baseline (sequential)
+        (256, 4),  # Light concurrency
+        (256, 8),  # Moderate concurrency
+        (256, 12), # Higher concurrency
+        (256, 16), # Aggressive concurrency
+    ]
+    for batch_size, conc in configs:
+        print(f"\n  batch={batch_size}, conc={conc}...", end="", flush=True)
+        # Duplicate 3x for better measurement
+        test = chunks * 3
+        r = await bench_pipelined(test, batch_size, conc)
+        print(f" {r['throughput']:.1f} items/sec, {r['success']}/{len(test)} ok, {r['fail']} fail, {r['elapsed']:.1f}s")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

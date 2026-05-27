@@ -1,0 +1,199 @@
+/* ============================================================
+   SystemPage — Premium Editorial Styles
+   ============================================================ */
+
+/* --- Page Header --- */
+.system-page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--space-6);
+}
+
+.system-page-title {
+  font-family: var(--serif);
+  font-size: 2.25rem;
+  font-weight: 500;
+  color: var(--text-primary);
+  letter-spacing: -0.015em;
+  margin: 0;
+}
+
+.system-ws-status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 0.75rem;
+  font-family: var(--mono);
+  color: var(--text-secondary);
+  padding: var(--space-1) var(--space-3);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.system-ws-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  transition: background var(--transition-normal);
+}
+
+.system-ws-dot--connected {
+  background: var(--success);
+}
+
+.system-ws-dot--connecting {
+  background: var(--warning);
+  animation: ws-blink 1.5s infinite;
+}
+
+.system-ws-dot--disconnected {
+  background: var(--error);
+}
+
+@keyframes ws-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
+
+/* --- Dashboard grid wrapper with stagger --- */
+.system-dashboard {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--space-5);
+}
+
+@media (min-width: 768px) {
+  .system-dashboard {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (min-width: 1440px) {
+  .system-dashboard {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+@media (min-width: 1920px) {
+  .system-dashboard {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+/* --- Each panel wrapper for animation --- */
+.system-panel {
+  will-change: transform, opacity;
+}
+
+/* --- Energy pulse overlay for SystemPulse card --- */
+.system-pulse-wrapper {
+  position: relative;
+}
+
+.system-pulse-energy-ring {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 110px;
+  height: 110px;
+  margin-left: -55px;
+  margin-top: -55px;
+  border-radius: 50%;
+  border: 1px solid rgba(230, 0, 126, 0.08);
+  pointer-events: none;
+  animation: energy-pulse-ring 4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.system-pulse-energy-ring:nth-child(2) {
+  width: 130px;
+  height: 130px;
+  margin-left: -65px;
+  margin-top: -65px;
+  border-color: rgba(230, 0, 126, 0.04);
+  animation-delay: 1.5s;
+}
+
+.system-pulse-energy-ring:nth-child(3) {
+  width: 150px;
+  height: 150px;
+  margin-left: -75px;
+  margin-top: -75px;
+  border-color: rgba(230, 0, 126, 0.02);
+  animation-delay: 2.5s;
+}
+
+@keyframes energy-pulse-ring {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.5;
+  }
+  50% {
+    transform: scale(1.1);
+    opacity: 1;
+  }
+}
+
+/* --- GPU progress bars and layouts --- */
+.system-page .gpu-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.system-page .gpu-card:hover {
+  border-color: var(--border-hover);
+  box-shadow: var(--shadow-md);
+}
+
+.system-page .gpu-temp-badge--normal {
+  background: rgba(86, 120, 69, 0.08);
+  color: var(--success);
+}
+
+.system-page .gpu-vram-bar {
+  background: var(--bg-secondary);
+  border-radius: var(--radius-sm);
+  height: 4px;
+}
+
+.system-page .gpu-vram-fill {
+  background: var(--accent);
+  border-radius: var(--radius-sm);
+}
+
+/* --- Table updates --- */
+.system-page .model-table th {
+  color: var(--text-secondary);
+  font-family: var(--sans);
+  border-bottom: 1.5px solid var(--border);
+  font-weight: 600;
+  padding: var(--space-2) var(--space-3);
+}
+
+.system-page .model-table td {
+  border-bottom: 1px solid var(--border-subtle);
+  padding: var(--space-3);
+}
+
+.system-page .model-table tr:hover td {
+  background: var(--bg-secondary);
+}
+
+/* --- Pulse Orb Core --- */
+.system-page .system-pulse-core--healthy {
+  background: var(--success);
+  box-shadow: 0 0 10px rgba(86, 120, 69, 0.4);
+}
+
+.system-page .system-pulse-orb--healthy {
+  background: radial-gradient(circle, rgba(86, 120, 69, 0.1), transparent 70%);
+}

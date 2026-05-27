@@ -135,7 +135,7 @@ logger.info("context_from_headers", **ctx.to_dict())
 
 from oracle.telemetry.tracing import setup_tracing, start_span
 
-tracing_enabled = setup_tracing(service_name="example-worker", service_version="0.1.0")
+tracing_enabled = setup_tracing(service_name="example-worker", exporter="console")
 if tracing_enabled:
     with start_span("full_pipeline", attributes={"investigation_id": "inv-001"}) as span:
         with start_span("parse_step") as parse_span:

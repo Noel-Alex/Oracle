@@ -52,7 +52,7 @@ from nats.js.api import (
 DEFAULT_NATS_URL = "nats://localhost:4222"
 
 STREAM_CONFIGS = {
-    "oracle.tasks": {
+    "oracle_tasks": {
         "subjects": ["oracle.tasks.>"],
         "retention": RetentionPolicy.WORK_QUEUE,
         "storage": StorageType.FILE,
@@ -62,7 +62,7 @@ STREAM_CONFIGS = {
         "max_msg_size": 5 * 1024 * 1024,  # 5 MB per msg
         "replicas": 1,
     },
-    "oracle.results": {
+    "oracle_results": {
         "subjects": ["oracle.results.>"],
         "retention": RetentionPolicy.LIMITS,
         "storage": StorageType.FILE,
@@ -72,7 +72,7 @@ STREAM_CONFIGS = {
         "max_msg_size": 10 * 1024 * 1024,  # 10 MB
         "replicas": 1,
     },
-    "oracle.agents": {
+    "oracle_agents": {
         "subjects": ["oracle.agents.>"],
         "retention": RetentionPolicy.WORK_QUEUE,
         "storage": StorageType.FILE,
@@ -92,7 +92,8 @@ NATS_SUBJECT_PREFIX = "oracle.embedding."
 MAX_REDELIVER_COUNT = 5
 PUBLISH_TIMEOUT = 10
 
-logger = logging.getLogger(__name__)
+import structlog
+logger = structlog.get_logger()
 
 
 # ======================================================================
@@ -482,9 +483,9 @@ class OracleNATSBus:
 
         sub = await self.js.subscribe(
             subject=subject,
-            stream="oracle.tasks",
+            stream="oracle_tasks",
             durable=f"{capability}-{worker_id}",
-            queue_group=queue_group or f"{capability}-workers",
+            queue=queue_group or f"{capability}-workers",
             deliver_policy=deliver_policy,
             ack_policy=AckPolicy.EXPLICIT,
             max_deliver=max_deliver,
@@ -512,7 +513,7 @@ class OracleNATSBus:
 
         sub = await self.js.subscribe(
             subject=subject,
-            stream="oracle.results",
+            stream="oracle_results",
             durable=f"results-{investigation_id}",
             deliver_policy=deliver_policy,
             ack_policy=AckPolicy.EXPLICIT,
@@ -542,7 +543,7 @@ class OracleNATSBus:
 
         sub = await self.js.subscribe(
             subject=subject,
-            stream="oracle.agents",
+            stream="oracle_agents",
             durable=f"agents-{investigation_id}",
             deliver_policy=deliver_policy,
             ack_policy=AckPolicy.EXPLICIT,

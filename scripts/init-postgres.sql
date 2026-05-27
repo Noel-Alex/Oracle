@@ -98,3 +98,30 @@ CREATE TABLE IF NOT EXISTS llm_usage (
 
 CREATE INDEX IF NOT EXISTS idx_llm_usage_model ON llm_usage(model);
 CREATE INDEX IF NOT EXISTS idx_llm_usage_created ON llm_usage(created_at DESC);
+
+
+-- ---------------------------------------------------------------------------
+-- Entity Staging (for Cross-Document Trigram Dedup & Lean Graph)
+-- ---------------------------------------------------------------------------
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+
+CREATE TABLE IF NOT EXISTS entity_staging (
+    canonical_id    TEXT PRIMARY KEY,
+    name            TEXT NOT NULL,
+    name_normalized TEXT NOT NULL,
+    entity_type     TEXT NOT NULL,
+    aliases         JSONB DEFAULT '[]',
+    source_docs     JSONB DEFAULT '[]',
+    source_chunks   JSONB DEFAULT '[]',
+    confidence      FLOAT DEFAULT 0.5,
+    metadata        JSONB DEFAULT '{}',
+    created_at      TIMESTAMPTZ DEFAULT NOW(),
+    updated_at      TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_entity_name_trgm 
+    ON entity_staging USING gin (name_normalized gin_trgm_ops);
+
+CREATE INDEX IF NOT EXISTS idx_entity_type 
+    ON entity_staging(entity_type);
+

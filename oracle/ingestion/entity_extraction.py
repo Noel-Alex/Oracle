@@ -16,6 +16,8 @@ Key Features:
 
 import asyncio
 import time
+import os
+import httpx
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from enum import Enum
@@ -171,7 +173,7 @@ class EntityExtractionWorker:
 
     def __init__(
         self,
-        model_name: str = "urchade/gliner_multi-v2.1",
+        model_name: str = "knowledgator/gliner-bi-base-v2.0",
         min_confidence: float = DEFAULT_MIN_CONFIDENCE,
         batch_size: int = DEFAULT_BATCH_SIZE,
         max_retries: int = DEFAULT_MAX_RETRIES,
@@ -179,6 +181,7 @@ class EntityExtractionWorker:
         timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
         entity_types: Optional[List[str]] = None,
         enable_deduplication: bool = True,
+        gliner_url: Optional[str] = None,
     ):
         """
         Initialize entity extraction worker.
@@ -192,6 +195,7 @@ class EntityExtractionWorker:
             timeout_seconds: Timeout for entity extraction operations
             entity_types: List of entity types to extract (None for all)
             enable_deduplication: Enable entity deduplication
+            gliner_url: URL of the remote GLiNER REST API server
         """
         self.model_name = model_name
         self.min_confidence = min_confidence
@@ -201,6 +205,10 @@ class EntityExtractionWorker:
         self.timeout_seconds = timeout_seconds
         self.entity_types = entity_types
         self.enable_deduplication = enable_deduplication
+        
+        # Load gliner_url from argument or environment variable
+        gliner_url = gliner_url or os.environ.get("ORACLE_GLINER_URL", None)
+        self.gliner_url = gliner_url.rstrip('/') if gliner_url else None
 
         # Check GLiNER2 availability
         self._gliner_available = self._check_gliner()
@@ -219,12 +227,15 @@ class EntityExtractionWorker:
             min_confidence=min_confidence,
             batch_size=batch_size,
             gliner_available=self._gliner_available,
+            gliner_url=self.gliner_url,
             entity_types=entity_types,
             enable_deduplication=enable_deduplication,
         )
 
     def _check_gliner(self) -> bool:
         """Check if GLiNER2 is available."""
+        if self.gliner_url:
+            return True
         try:
             from gliner import GLiNER
             return True
@@ -234,6 +245,9 @@ class EntityExtractionWorker:
 
     def _load_model(self):
         """Load GLiNER2 model on GPU for faster inference."""
+        if self.gliner_url:
+            # Remote mode uses REST API; no local model load needed.
+            return
         if self._model is None and self._gliner_available:
             try:
                 from gliner import GLiNER
@@ -287,8 +301,8 @@ class EntityExtractionWorker:
         if not self._gliner_available:
             raise RuntimeError("GLiNER2 not available")
 
-        # Load model if not loaded
-        if self._model is None:
+        # Load model if in local mode and not loaded
+        if not self.gliner_url and self._model is None:
             self._load_model()
 
         # Prepare entity types for GLiNER2
@@ -299,8 +313,24 @@ class EntityExtractionWorker:
             "facility", "norp", "gpe"
         ]
 
-        # Extract entities using GLiNER2
-        entities_data = self._model.predict_entities(text, labels)
+        if self.gliner_url:
+            # Remote mode: Make HTTP POST call to REST API
+            async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+                response = await client.post(
+                    f"{self.gliner_url}/extract",
+                    json={
+                        "text": text,
+                        "labels": labels,
+                        "threshold": self.min_confidence,
+                    }
+                )
+                response.raise_for_status()
+                data = response.json()
+                # remote extract returns results as a list of entities under {"results": [{"entities": [...]}]}
+                entities_data = data.get("results", [{}])[0].get("entities", [])
+        else:
+            # Local mode: predict using local model
+            entities_data = self._model.predict_entities(text, labels)
 
         # Convert to Entity objects
         entities = []
@@ -456,6 +486,189 @@ class EntityExtractionWorker:
         # Should never reach here
         raise EntityExtractionError(f"Failed to extract entities: {last_error}")
 
+    async def extract_batch(
+        self,
+        chunks: List[Tuple[str, str]],
+        batch_size: Optional[int] = None,
+    ) -> List[EntityExtractionResult]:
+        """
+        Extract entities from a batch of chunks with optimized processing.
+
+        This method supports both remote HTTP REST batch inference and
+        highly-optimized local inference using the model's unified .inference method.
+
+        Args:
+            chunks: List of (text, chunk_id) tuples
+            batch_size: Number of chunks to process in each batch pass
+
+        Returns:
+            List of entity extraction results
+        """
+        if not chunks:
+            return []
+
+        actual_batch_size = batch_size if batch_size is not None else self.batch_size
+        labels = self.entity_types if self.entity_types else [
+            "person", "organization", "location", "event", "date",
+            "time", "money", "percent", "product", "work_of_art",
+            "law", "language", "cardinal", "ordinal", "quantity",
+            "facility", "norp", "gpe"
+        ]
+
+        results = []
+
+        if self.gliner_url:
+            # Remote mode: Make HTTP POST calls to REST API in batches
+            for idx in range(0, len(chunks), actual_batch_size):
+                sub_batch = chunks[idx:idx + actual_batch_size]
+                sub_texts = [text for text, chunk_id in sub_batch]
+                
+                try:
+                    start_time = time.time()
+                    async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+                        response = await client.post(
+                            f"{self.gliner_url}/extract",
+                            json={
+                                "texts": sub_texts,
+                                "labels": labels,
+                                "threshold": self.min_confidence,
+                            }
+                        )
+                        response.raise_for_status()
+                        data = response.json()
+                        batch_outputs = data.get("results", [])
+
+                    extraction_time = (time.time() - start_time) / len(sub_batch)
+
+                    for (text, chunk_id), output in zip(sub_batch, batch_outputs):
+                        entities = []
+                        for e_data in output.get("entities", []):
+                            entity = Entity(
+                                text=e_data.get('text', ''),
+                                entity_type=EntityType(e_data.get('label', 'custom').lower()),
+                                start_position=e_data.get('start', 0),
+                                end_position=e_data.get('end', 0),
+                                confidence=e_data.get('score', 0.0),
+                                chunk_id=chunk_id,
+                                metadata={'label': e_data.get('label', 'custom')},
+                            )
+
+                            if self.enable_deduplication:
+                                entity_key = (entity.text, entity.entity_type.value)
+                                if entity_key in self._entity_cache:
+                                    continue
+                                self._entity_cache.add(entity_key)
+
+                            entities.append(entity)
+
+                        # Update stats
+                        self._stats.total_chunks += 1
+                        self._stats.chunks_processed += 1
+                        self._stats.total_entities += len(entities)
+                        self._stats.extraction_time_seconds += extraction_time
+                        self._stats.total_time_seconds += extraction_time
+
+                        for entity in entities:
+                            entity_type = entity.entity_type.value
+                            self._stats.entities_by_type[entity_type] = self._stats.entities_by_type.get(entity_type, 0) + 1
+
+                        results.append(
+                            EntityExtractionResult(
+                                chunk_id=chunk_id,
+                                entities=entities,
+                                success=True,
+                                extraction_time_seconds=extraction_time,
+                            )
+                        )
+
+                except Exception as e:
+                    logger.error("remote_entity_extraction_batch_failed", error=str(e))
+                    for text, chunk_id in sub_batch:
+                        results.append(
+                            EntityExtractionResult(
+                                chunk_id=chunk_id,
+                                entities=[],
+                                success=False,
+                                error=str(e),
+                            )
+                        )
+        else:
+            # Local mode: Run using model.inference for parallel GPU execution
+            if not self._gliner_available:
+                raise RuntimeError("GLiNER2 not available")
+
+            if self._model is None:
+                self._load_model()
+
+            for idx in range(0, len(chunks), actual_batch_size):
+                sub_batch = chunks[idx:idx + actual_batch_size]
+                sub_texts = [text for text, chunk_id in sub_batch]
+
+                try:
+                    start_time = time.time()
+                    batch_outputs = self._model.inference(
+                        sub_texts,
+                        labels,
+                        threshold=self.min_confidence,
+                        batch_size=len(sub_texts),
+                    )
+                    extraction_time = (time.time() - start_time) / len(sub_batch)
+
+                    for (text, chunk_id), output_entities in zip(sub_batch, batch_outputs):
+                        entities = []
+                        for e_data in output_entities:
+                            entity = Entity(
+                                text=e_data.get('text', ''),
+                                entity_type=EntityType(e_data.get('label', 'custom').lower()),
+                                start_position=e_data.get('start', 0),
+                                end_position=e_data.get('end', 0),
+                                confidence=e_data.get('score', 0.0),
+                                chunk_id=chunk_id,
+                                metadata={'label': e_data.get('label', 'custom')},
+                            )
+
+                            if self.enable_deduplication:
+                                entity_key = (entity.text, entity.entity_type.value)
+                                if entity_key in self._entity_cache:
+                                    continue
+                                self._entity_cache.add(entity_key)
+
+                            entities.append(entity)
+
+                        # Update stats
+                        self._stats.total_chunks += 1
+                        self._stats.chunks_processed += 1
+                        self._stats.total_entities += len(entities)
+                        self._stats.extraction_time_seconds += extraction_time
+                        self._stats.total_time_seconds += extraction_time
+
+                        for entity in entities:
+                            entity_type = entity.entity_type.value
+                            self._stats.entities_by_type[entity_type] = self._stats.entities_by_type.get(entity_type, 0) + 1
+
+                        results.append(
+                            EntityExtractionResult(
+                                chunk_id=chunk_id,
+                                entities=entities,
+                                success=True,
+                                extraction_time_seconds=extraction_time,
+                            )
+                        )
+
+                except Exception as e:
+                    logger.error("local_entity_extraction_batch_failed", error=str(e))
+                    for text, chunk_id in sub_batch:
+                        results.append(
+                            EntityExtractionResult(
+                                chunk_id=chunk_id,
+                                entities=[],
+                                success=False,
+                                error=str(e),
+                            )
+                        )
+
+        return results
+
 
 class AsyncEntityExtractionPool:
     """
@@ -544,9 +757,6 @@ class AsyncEntityExtractionPool:
     ) -> List[EntityExtractionResult]:
         """
         Extract entities from a batch of chunks with optimized processing.
-        
-        This method processes chunks in a loop, which is more efficient than
-        async gather for CPU-bound operations like GLiNER inference.
 
         Args:
             chunks: List of (text, chunk_id) tuples
@@ -557,141 +767,37 @@ class AsyncEntityExtractionPool:
         """
         if not chunks:
             return []
-        
+
         # Check for cancellation
         if self.worker._cancelled:
             raise EntityExtractionCancelledError("Entity extraction was cancelled")
-        
-        # Use provided batch_size or fall back to instance batch_size
-        actual_batch_size = batch_size if batch_size is not None else self.batch_size
-        
-        # Load model if not loaded
-        if self.worker._model is None:
-            self.worker._load_model()
-        
-        # Prepare entity types for GLiNER2
-        # Convert EntityType enums to strings if needed
-        if self.worker.entity_types:
-            labels = [et.value if isinstance(et, EntityType) else et for et in self.worker.entity_types]
-        else:
-            labels = [
-                "person", "organization", "location", "event", "date",
-                "time", "money", "percent", "product", "work_of_art",
-                "law", "language", "cardinal", "ordinal", "quantity",
-                "facility", "norp", "gpe"
-            ]
-        
-        # Extract entities for each chunk
-        results = []
+
+        # Run extraction batch via worker
         self._total_chunks = len(chunks)
         self._current_chunk = 0
         self._start_time = time.time()
-        
-        for text, chunk_id in chunks:
-            try:
-                start_time = time.time()
-                
-                # GLiNER processing (single text)
-                entities_data = self.worker._model.predict_entities(text, labels)
-                
-                extraction_time = time.time() - start_time
-                
-                # Update stats
-                self.worker._stats.total_chunks += 1
-                self.worker._stats.chunks_processed += 1
-                
-                # Convert to Entity objects
-                entities = []
-                for entity_data in entities_data:
-                    # Filter by confidence threshold
-                    if entity_data.get('score', 0) < self.worker.min_confidence:
-                        continue
-                    
-                    # Get entity type
-                    entity_label = entity_data.get('label', 'custom')
-                    
-                    # Create entity
-                    entity = Entity(
-                        text=entity_data.get('text', ''),
-                        entity_type=EntityType(entity_label.lower()),
-                        start_position=entity_data.get('start', 0),
-                        end_position=entity_data.get('end', 0),
-                        confidence=entity_data.get('score', 0.0),
-                        chunk_id=chunk_id,
-                        metadata={
-                            'label': entity_label,
-                        },
-                    )
-                    
-                    # Check deduplication
-                    if self.worker.enable_deduplication:
-                        entity_key = (entity.text, entity.entity_type.value)
-                        if entity_key in self.worker._entity_cache:
-                            continue
-                        self.worker._entity_cache.add(entity_key)
-                    
-                    entities.append(entity)
-                
-                # Update stats
-                self.worker._stats.total_entities += len(entities)
-                self.worker._stats.extraction_time_seconds += extraction_time
-                self.worker._stats.total_time_seconds += extraction_time
-                
-                # Update entity type counts
-                for entity in entities:
-                    entity_type = entity.entity_type.value
-                    self.worker._stats.entities_by_type[entity_type] = self.worker._stats.entities_by_type.get(entity_type, 0) + 1
-                
-                logger.info(
-                    "entity_extraction_success",
-                    chunk_id=chunk_id,
-                    entity_count=len(entities),
-                    extraction_time_seconds=extraction_time,
-                )
-                
-                results.append(
-                    EntityExtractionResult(
-                        chunk_id=chunk_id,
-                        entities=entities,
-                        success=True,
-                        extraction_time_seconds=extraction_time,
-                    )
-                )
-                
-                # Update progress
-                self._current_chunk += 1
-                if self.progress_callback:
-                    elapsed_time = time.time() - self._start_time
-                    estimated_total_time = elapsed_time * self._total_chunks / self._current_chunk if self._current_chunk > 0 else 0
-                    estimated_time_remaining = estimated_total_time - elapsed_time
-                    
-                    progress = EntityExtractionProgress(
-                        current_chunk=self._current_chunk,
-                        total_chunks=self._total_chunks,
-                        current_batch=0,
-                        total_batches=0,
-                        percent_complete=(self._current_chunk / self._total_chunks) * 100,
-                        elapsed_time_seconds=elapsed_time,
-                        estimated_time_remaining_seconds=estimated_time_remaining,
-                        chunks_processed=sum(1 for r in results if r.success),
-                        chunks_failed=sum(1 for r in results if not r.success),
-                        chunks_skipped=sum(1 for r in results if r.error == "Empty text"),
-                        total_entities_extracted=sum(len(r.entities) for r in results),
-                    )
-                    
-                    self.progress_callback(progress)
-                
-            except Exception as e:
-                logger.error("entity_extraction_failed", chunk_id=chunk_id, error=str(e))
-                results.append(
-                    EntityExtractionResult(
-                        chunk_id=chunk_id,
-                        entities=[],
-                        success=False,
-                        error=str(e),
-                    )
-                )
-        
+
+        results = await self.worker.extract_batch(chunks, batch_size)
+
+        # Update progress and trigger callback if configured
+        self._current_chunk = len(chunks)
+        if self.progress_callback:
+            elapsed_time = time.time() - self._start_time
+            progress = EntityExtractionProgress(
+                current_chunk=self._current_chunk,
+                total_chunks=self._total_chunks,
+                current_batch=0,
+                total_batches=0,
+                percent_complete=100.0,
+                elapsed_time_seconds=elapsed_time,
+                estimated_time_remaining_seconds=0.0,
+                chunks_processed=sum(1 for r in results if r.success),
+                chunks_failed=sum(1 for r in results if not r.success),
+                chunks_skipped=sum(1 for r in results if r.error == "Empty text"),
+                total_entities_extracted=sum(len(r.entities) for r in results),
+            )
+            self.progress_callback(progress)
+
         return results
 
     async def extract_all(

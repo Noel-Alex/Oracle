@@ -1,0 +1,722 @@
+/* ═══════════════════════════════════════════════════════════════
+   IngestionPage – Premium Glassmorphism Styles
+   ═══════════════════════════════════════════════════════════════ */
+
+/* ── Page Header ──────────────────────────────────────────────── */
+.ingest-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  padding: var(--space-5) var(--space-6);
+  background: var(--bg-surface);
+  backdrop-filter: blur(20px) saturate(1.5);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xl);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  margin-bottom: var(--space-6);
+}
+
+.ingest-header-left {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 200px;
+}
+
+.ingest-header-title {
+  font-size: 1.125rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.ingest-status-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  position: relative;
+}
+
+.ingest-status-dot::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  background: inherit;
+  opacity: 0.3;
+  animation: status-pulse 2s ease-in-out infinite;
+}
+
+@keyframes status-pulse {
+  0%, 100% { transform: scale(1); opacity: 0.3; }
+  50%      { transform: scale(1.6); opacity: 0; }
+}
+
+.ingest-status-dot--running  { background: var(--success); }
+.ingest-status-dot--idle,
+.ingest-status-dot--standby  { background: var(--text-muted); }
+.ingest-status-dot--degraded { background: var(--warning); }
+.ingest-status-dot--error    { background: var(--error); }
+
+.ingest-header-subtitle {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  font-family: var(--mono);
+}
+
+.ingest-header-counters {
+  display: flex;
+  gap: var(--space-4);
+  margin-left: auto;
+}
+
+.ingest-counter {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.ingest-counter-value {
+  font-size: 1.5rem;
+  font-weight: 700;
+  font-family: var(--mono);
+  line-height: 1;
+  color: var(--text-primary);
+}
+
+.ingest-counter-label {
+  font-size: 0.6rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+/* ── Pipeline DAG ─────────────────────────────────────────────── */
+.pipeline-section {
+  margin-bottom: var(--space-6);
+}
+
+.pipeline-section-title {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  margin-bottom: var(--space-4);
+}
+
+.pipeline-dag-h {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  padding: var(--space-4) var(--space-5);
+  background: var(--bg-surface);
+  backdrop-filter: blur(20px) saturate(1.5);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  overflow-x: auto;
+}
+
+.dag-node {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: var(--space-3) var(--space-5);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+  min-width: 120px;
+  text-align: center;
+  position: relative;
+  transition: border-color var(--transition-normal), box-shadow var(--transition-normal);
+  flex-shrink: 0;
+}
+
+.dag-node:hover {
+  border-color: var(--border-glow);
+  box-shadow: 0 0 20px rgba(99, 102, 241, 0.15);
+}
+
+.dag-node--running {
+  border-color: rgba(16, 185, 129, 0.4);
+  box-shadow: 0 0 16px rgba(16, 185, 129, 0.12);
+  animation: dag-node-pulse 3s ease-in-out infinite;
+}
+
+@keyframes dag-node-pulse {
+  0%, 100% { box-shadow: 0 0 16px rgba(16, 185, 129, 0.08); }
+  50%      { box-shadow: 0 0 28px rgba(16, 185, 129, 0.2); }
+}
+
+.dag-node--error {
+  border-color: rgba(244, 63, 94, 0.4);
+}
+
+.dag-node--degraded {
+  border-color: rgba(245, 158, 11, 0.4);
+}
+
+.dag-node-name {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.dag-node-status {
+  font-size: 0.65rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-top: 2px;
+  font-family: var(--mono);
+}
+
+.dag-node-throughput {
+  font-size: 0.65rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+  font-family: var(--mono);
+}
+
+/* Connector SVG between DAG nodes */
+.dag-connector {
+  flex-shrink: 0;
+  width: 60px;
+  height: 24px;
+  overflow: visible;
+}
+
+.dag-connector-line {
+  stroke: var(--border);
+  stroke-width: 1.5;
+}
+
+.dag-connector-particle {
+  fill: var(--accent);
+  filter: drop-shadow(0 0 3px var(--accent));
+}
+
+@keyframes particle-flow {
+  0%   { offset-distance: 0%; opacity: 0; }
+  10%  { opacity: 1; }
+  90%  { opacity: 1; }
+  100% { offset-distance: 100%; opacity: 0; }
+}
+
+.dag-particle {
+  offset-path: path('M 0 12 L 60 12');
+  animation: particle-flow 1.8s linear infinite;
+  will-change: offset-distance, opacity;
+}
+
+.dag-particle:nth-child(2) { animation-delay: 0.6s; }
+.dag-particle:nth-child(3) { animation-delay: 1.2s; }
+
+/* ── Stats Row ────────────────────────────────────────────────── */
+.ingest-stats-row {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: var(--space-4);
+  margin-bottom: var(--space-6);
+}
+
+.ingest-stat-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-3);
+  background: var(--bg-surface);
+  backdrop-filter: blur(20px) saturate(1.5);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  transition: border-color var(--transition-normal), transform var(--transition-normal), box-shadow var(--transition-normal);
+  will-change: transform;
+}
+
+.ingest-stat-card:hover {
+  border-color: var(--border-glow);
+  transform: translateY(-2px);
+  box-shadow: 0 8px 30px rgba(99, 102, 241, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.ingest-stat-icon {
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-md);
+  font-size: 0.875rem;
+}
+
+.ingest-stat-number {
+  font-size: 1.75rem;
+  font-weight: 700;
+  font-family: var(--mono);
+  line-height: 1;
+  color: var(--text-primary);
+}
+
+.ingest-stat-label {
+  font-size: 0.625rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+/* Decorative sparkline area */
+.ingest-stat-spark {
+  width: 100%;
+  height: 24px;
+  margin-top: var(--space-1);
+  opacity: 0.5;
+}
+
+.ingest-stat-spark path {
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.ingest-stat-spark .spark-area {
+  opacity: 0.15;
+}
+
+/* ── Document Ledger ──────────────────────────────────────────── */
+.ingest-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
+}
+
+.ingest-card {
+  background: var(--bg-surface);
+  backdrop-filter: blur(20px) saturate(1.5);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  overflow: hidden;
+  transition: border-color var(--transition-normal), box-shadow var(--transition-normal);
+}
+
+.ingest-card:hover {
+  border-color: var(--border-glow);
+  box-shadow: 0 8px 40px rgba(99, 102, 241, 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.ingest-card-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--border);
+}
+
+.ingest-card-title {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+  flex: 1;
+}
+
+.ingest-card-body {
+  padding: var(--space-4) var(--space-5);
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+/* Ledger table */
+.ledger-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+}
+
+.ledger-table thead {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+.ledger-table th {
+  padding: var(--space-2) var(--space-3);
+  background: var(--bg-secondary);
+  color: var(--text-muted);
+  font-size: 0.65rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 700;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+
+.ledger-table th:nth-child(2),
+.ledger-table th:nth-child(3),
+.ledger-table th:nth-child(4) {
+  text-align: center;
+}
+
+.ledger-table td {
+  padding: var(--space-2) var(--space-3);
+  color: var(--text-primary);
+  border-bottom: 1px solid rgba(99, 102, 241, 0.06);
+  vertical-align: middle;
+  font-family: var(--mono);
+  font-size: 0.75rem;
+}
+
+.ledger-table td:nth-child(2),
+.ledger-table td:nth-child(3),
+.ledger-table td:nth-child(4) {
+  text-align: center;
+}
+
+.ledger-table tbody tr {
+  transition: background var(--transition-fast);
+}
+
+.ledger-table tbody tr:nth-child(even) {
+  background: rgba(99, 102, 241, 0.03);
+}
+
+.ledger-table tbody tr:hover {
+  background: rgba(99, 102, 241, 0.08);
+}
+
+.ledger-filename {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+/* Doc status badges */
+.doc-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  font-size: 0.625rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-family: var(--mono);
+}
+
+.doc-status--done {
+  background: rgba(16, 185, 129, 0.12);
+  color: var(--success);
+  border: 1px solid rgba(16, 185, 129, 0.25);
+}
+
+.doc-status--processing {
+  background: rgba(139, 92, 246, 0.12);
+  color: var(--accent);
+  border: 1px solid rgba(139, 92, 246, 0.25);
+}
+
+.doc-status--failed {
+  background: rgba(244, 63, 94, 0.12);
+  color: var(--error);
+  border: 1px solid rgba(244, 63, 94, 0.25);
+}
+
+/* ── Error Log ────────────────────────────────────────────────── */
+.error-entry {
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: rgba(244, 63, 94, 0.03);
+  margin-bottom: var(--space-2);
+  transition: background var(--transition-fast);
+}
+
+.error-entry:hover {
+  background: rgba(244, 63, 94, 0.06);
+}
+
+.error-severity-bar {
+  width: 3px;
+  border-radius: 3px;
+  flex-shrink: 0;
+  background: var(--error);
+}
+
+.error-severity-bar--warning {
+  background: var(--warning);
+}
+
+.error-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.error-header-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: 4px;
+}
+
+.error-stage {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--error);
+}
+
+.error-file {
+  font-size: 0.7rem;
+  color: var(--text-secondary);
+  font-family: var(--mono);
+}
+
+.error-timestamp {
+  display: inline-flex;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  font-size: 0.6rem;
+  font-family: var(--mono);
+  color: var(--text-muted);
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.error-message {
+  font-size: 0.75rem;
+  font-family: var(--mono);
+  color: var(--text-muted);
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.error-clean {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 0.85rem;
+  color: var(--success);
+  padding: var(--space-3);
+}
+
+.error-clean-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--success);
+  box-shadow: 0 0 8px var(--success);
+}
+
+/* ── Bottleneck Analysis ──────────────────────────────────────── */
+.bottleneck-section {
+  margin-top: var(--space-4);
+}
+
+.bottleneck-card {
+  background: var(--bg-surface);
+  backdrop-filter: blur(20px) saturate(1.5);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  overflow: hidden;
+}
+
+.bottleneck-list {
+  padding: var(--space-4) var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.bottleneck-item {
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--bg-tertiary);
+  transition: background var(--transition-fast), transform var(--transition-normal);
+  will-change: transform;
+}
+
+.bottleneck-item:hover {
+  background: var(--bg-elevated);
+  transform: translateX(4px);
+}
+
+.bottleneck-severity-bar {
+  width: 4px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.bottleneck-severity-bar--critical { background: linear-gradient(180deg, var(--error), rgba(244, 63, 94, 0.4)); }
+.bottleneck-severity-bar--high     { background: linear-gradient(180deg, var(--warning), rgba(245, 158, 11, 0.4)); }
+.bottleneck-severity-bar--medium   { background: linear-gradient(180deg, var(--accent-amber), rgba(245, 158, 11, 0.3)); }
+.bottleneck-severity-bar--low      { background: linear-gradient(180deg, var(--text-muted), rgba(71, 85, 105, 0.3)); }
+
+.bottleneck-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.bottleneck-stage {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 2px;
+}
+
+.bottleneck-desc {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.bottleneck-impact {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: 4px;
+  font-size: 0.7rem;
+  color: var(--warning);
+  font-family: var(--mono);
+}
+
+.bottleneck-impact-icon {
+  font-size: 0.75rem;
+}
+
+/* ── Empty State ──────────────────────────────────────────────── */
+.ingest-empty {
+  color: var(--text-muted);
+  font-style: italic;
+  font-size: 0.85rem;
+  padding: var(--space-4);
+  text-align: center;
+}
+
+/* ── Responsive ───────────────────────────────────────────────── */
+@media (max-width: 1024px) {
+  .ingest-header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .ingest-header-counters {
+    margin-left: 0;
+    flex-wrap: wrap;
+  }
+  .ingest-stats-row {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .ingest-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .ingest-stats-row {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+/* ============================================================
+   IngestionPage — Light Glassmorphism & Soft Colors Overrides
+   ============================================================ */
+
+/* Light glassmorphism cards */
+.ingest-header,
+.pipeline-dag-h,
+.ingest-stat-card,
+.ingest-card,
+.bottleneck-card {
+  background: rgba(255, 255, 255, 0.45) !important;
+  backdrop-filter: blur(24px) saturate(1.6) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(1.6) !important;
+  border: 1px solid rgba(255, 255, 255, 0.6) !important;
+  box-shadow: 0 8px 32px rgba(38, 22, 27, 0.04),
+              inset 0 1px 0 rgba(255, 255, 255, 0.4) !important;
+  color: var(--text-primary) !important;
+}
+
+.ingest-header:hover,
+.pipeline-dag-h:hover,
+.ingest-stat-card:hover,
+.ingest-card:hover,
+.bottleneck-card:hover {
+  border-color: rgba(230, 0, 126, 0.3) !important;
+  box-shadow: 0 12px 40px rgba(230, 0, 126, 0.08),
+              inset 0 1px 0 rgba(255, 255, 255, 0.5) !important;
+}
+
+/* Soft light colors for DAG node */
+.dag-node {
+  background: rgba(255, 255, 255, 0.6) !important;
+  border: 1px solid rgba(26, 115, 232, 0.15) !important;
+  box-shadow: 0 2px 8px rgba(26, 115, 232, 0.03) !important;
+}
+
+.dag-node:hover {
+  border-color: var(--accent-blue) !important;
+  box-shadow: 0 0 16px rgba(26, 115, 232, 0.15) !important;
+}
+
+/* Soft light color for connector line */
+.dag-connector-line {
+  stroke: rgba(26, 115, 232, 0.25) !important;
+  stroke-width: 2px !important;
+}
+
+/* Hot pink particles */
+.dag-connector-particle {
+  fill: #e6007e !important;
+  filter: drop-shadow(0 0 4px #e6007e) !important;
+}
+
+/* Running state node using hot pink */
+.dag-node--running {
+  border-color: rgba(230, 0, 126, 0.4) !important;
+  box-shadow: 0 0 16px rgba(230, 0, 126, 0.12) !important;
+  animation: dag-node-pulse-pink 3s ease-in-out infinite !important;
+}
+
+@keyframes dag-node-pulse-pink {
+  0%, 100% { box-shadow: 0 0 16px rgba(230, 0, 126, 0.08); }
+  50%      { box-shadow: 0 0 28px rgba(230, 0, 126, 0.2); }
+}
+
+/* Summaries and ledgers soft colors */
+.ledger-table th {
+  background: rgba(26, 115, 232, 0.05) !important;
+  color: var(--accent-blue) !important;
+  border-bottom: 2px solid rgba(26, 115, 232, 0.15) !important;
+}
+
+.ledger-table td {
+  border-bottom: 1px solid rgba(26, 115, 232, 0.05) !important;
+}
+
+.ledger-table tbody tr:hover {
+  background: rgba(26, 115, 232, 0.04) !important;
+}

@@ -1,0 +1,176 @@
+{
+  "tei_info": {
+    "model": "jinaai/jina-embeddings-v5-text-small-retrieval",
+    "max_concurrent_requests": 256,
+    "max_batch_tokens": 32768,
+    "max_client_batch_size": 256,
+    "max_batch_requests": 128
+  },
+  "results": [
+    {
+      "batch_size": 16,
+      "concurrency": 8,
+      "items": 1372,
+      "duration_s": 36.34573162603192,
+      "items_per_sec": 37.748586659824774,
+      "avg_latency_ms": 3262.5161978635438,
+      "p95_latency_ms": 4255.855255993083,
+      "gpu_util": 100.0,
+      "vram_used": 1410.0
+    },
+    {
+      "batch_size": 16,
+      "concurrency": 16,
+      "items": 1372,
+      "duration_s": 38.62586376897525,
+      "items_per_sec": 35.52024126129722,
+      "avg_latency_ms": 6640.573686461214,
+      "p95_latency_ms": 8009.02301305905,
+      "gpu_util": 100.0,
+      "vram_used": 1410.0
+    },
+    {
+      "batch_size": 16,
+      "concurrency": 32,
+      "items": 1372,
+      "duration_s": 8.265976088005118,
+      "items_per_sec": 165.9816076640882,
+      "avg_latency_ms": 6642.522878930322,
+      "p95_latency_ms": 8255.769995041192,
+      "gpu_util": 100.0,
+      "vram_used": 1410.0
+    },
+    {
+      "batch_size": 32,
+      "concurrency": 8,
+      "items": 1372,
+      "duration_s": 42.93920889403671,
+      "items_per_sec": 31.95214898778771,
+      "avg_latency_ms": 7401.753379061796,
+      "p95_latency_ms": 9428.366577019915,
+      "gpu_util": 100.0,
+      "vram_used": 1410.0
+    },
+    {
+      "batch_size": 32,
+      "concurrency": 16,
+      "items": 1372,
+      "duration_s": 8.455218596034683,
+      "items_per_sec": 162.26665040256188,
+      "avg_latency_ms": 7154.3152488739,
+      "p95_latency_ms": 8443.629015004262,
+      "gpu_util": 100.0,
+      "vram_used": 1410.0
+    },
+    {
+      "batch_size": 32,
+      "concurrency": 32,
+      "items": 1372,
+      "duration_s": 7.715218541095965,
+      "items_per_sec": 177.83034825156156,
+      "avg_latency_ms": 5704.256482888013,
+      "p95_latency_ms": 7694.402061053552,
+      "gpu_util": 100.0,
+      "vram_used": 1410.0
+    },
+    {
+      "batch_size": 64,
+      "concurrency": 8,
+      "items": 1372,
+      "duration_s": 6.985912880045362,
+      "items_per_sec": 196.39523474720045,
+      "avg_latency_ms": 5769.514418992912,
+      "p95_latency_ms": 6977.875355980359,
+      "gpu_util": 100.0,
+      "vram_used": 1410.0
+    },
+    {
+      "batch_size": 64,
+      "concurrency": 16,
+      "items": 1372,
+      "duration_s": 8.574857836938463,
+      "items_per_sec": 160.00265264920753,
+      "avg_latency_ms": 8090.330393490149,
+      "p95_latency_ms": 8562.398066977039,
+      "gpu_util": 100.0,
+      "vram_used": 1410.0
+    },
+    {
+      "batch_size": 64,
+      "concurrency": 32,
+      "items": 1372,
+      "duration_s": 8.675800182041712,
+      "items_per_sec": 158.1410326669282,
+      "avg_latency_ms": 8028.227288741618,
+      "p95_latency_ms": 8659.900236059912,
+      "gpu_util": 100.0,
+      "vram_used": 1474.0
+    },
+    {
+      "batch_size": 128,
+      "concurrency": 8,
+      "items": 1372,
+      "duration_s": 8.439115190994926,
+      "items_per_sec": 162.57628542196124,
+      "avg_latency_ms": 8420.598444936331,
+      "p95_latency_ms": 8425.758229917847,
+      "gpu_util": 66.0,
+      "vram_used": 1410.0
+    },
+    {
+      "batch_size": 128,
+      "concurrency": 16,
+      "items": 1372,
+      "duration_s": 9.194381204084493,
+      "items_per_sec": 149.22157016836604,
+      "avg_latency_ms": 9008.600787492469,
+      "p95_latency_ms": 9174.598876037635,
+      "gpu_util": 100.0,
+      "vram_used": 1442.0
+    },
+    {
+      "batch_size": 128,
+      "concurrency": 32,
+      "items": 1372,
+      "duration_s": 9.950410580029711,
+      "items_per_sec": 137.88375755605287,
+      "avg_latency_ms": 9899.092647014186,
+      "p95_latency_ms": 9903.410095022991,
+      "gpu_util": 100.0,
+      "vram_used": 1410.0
+    },
+    {
+      "batch_size": 256,
+      "concurrency": 16,
+      "items": 1372,
+      "duration_s": 2.5741558209992945,
+      "items_per_sec": 532.9902676471954,
+      "avg_latency_ms": 2556.7693170160055,
+      "p95_latency_ms": 2556.7693170160055,
+      "gpu_util": 100.0,
+      "vram_used": 1410.0
+    },
+    {
+      "batch_size": 256,
+      "concurrency": 32,
+      "items": 1372,
+      "duration_s": 2.5342954100342467,
+      "items_per_sec": 541.37335157051,
+      "avg_latency_ms": 2510.8013739809394,
+      "p95_latency_ms": 2510.8013739809394,
+      "gpu_util": 100.0,
+      "vram_used": 1410.0
+    }
+  ],
+  "best": {
+    "batch_size": 256,
+    "concurrency": 32,
+    "items": 1372,
+    "duration_s": 2.5342954100342467,
+    "items_per_sec": 541.37335157051,
+    "avg_latency_ms": 2510.8013739809394,
+    "p95_latency_ms": 2510.8013739809394,
+    "gpu_util": 100.0,
+    "vram_used": 1410.0
+  }
+}

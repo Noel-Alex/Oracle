@@ -1,0 +1,24 @@
+{
+  "results": [
+    {
+      "batch": 128,
+      "conc": 32,
+      "items": 1372,
+      "duration": 12.768458828912117,
+      "success": 4,
+      "fail": 7,
+      "items_per_sec": 107.45227896207231,
+      "avg_lat_ms": 10353.397627535742,
+      "p95_lat_ms": 12743.722447077744,
+      "gpu_util": 100.0,
+      "vram": 1410.0
+    }
+  ],
+  "best": null,
+  "tei_config": {
+    "max_concurrent_requests": 512,
+    "max_batch_tokens": 65536,
+    "max_client_batch_size": 512,
+    "max_batch_requests": 256
+  }
+}

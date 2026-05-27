@@ -1,10 +1,10 @@
 # ORACLE E2E Validation Report (LiteLLM Excluded)
 
-**Timestamp:** 2026-05-16 14:46:46  
+**Timestamp:** 2026-05-27 13:49:57
 
-**Total elapsed:** 1.6s  
+**Total elapsed:** 0.8s
 
-**Overall:** PASS  
+**Overall:** FAIL
 
 
 ---
@@ -12,12 +12,11 @@
 ## 1. Passed Components
 
 - **[PASS]** `docker_compose_services`
-    - containers: `6`
-    - containers_running: `6`
+    - containers: `8`
+    - containers_running: `8`
 - **[PASS]** `postgresql`
     - status: `healthy`
 - **[PASS]** `qdrant`
-- **[PASS]** `neo4j`
 - **[PASS]** `nats_jetstream`
     - auth: `token-based (publish test skipped to avoid retry loops)`
 - **[PASS]** `configuration_loading`
@@ -25,32 +24,28 @@
 - **[PASS]** `file_discovery`
     - files_discovered: `25`
 - **[PASS]** `document_parsing`
-    - parsing_time_ms: `65.18`
+    - parsing_time_ms: `0.86`
 - **[PASS]** `semantic_chunking`
     - chunks_created: `0`
-    - chunking_time_ms: `0.51`
+    - chunking_time_ms: `0.52`
 - **[PASS]** `entity_extraction`
     - entities_extracted: `0`
-    - extraction_time_ms: `0.45`
+    - extraction_time_ms: `9.07`
 - **[PASS]** `embedding_and_vector_store`
     - embedded_count: `2`
-    - embedding_time_ms: `87.09`
+    - embedding_time_ms: `74.97`
 - **[PASS]** `smoke_parser_throughput`
     - files: `5`
-    - chars_per_sec: `258760974.9`
+    - chars_per_sec: `201320622.2`
 - **[PASS]** `smoke_chunker_throughput`
     - chunks: `1`
-    - chars_per_sec: `9996339.9`
+    - chars_per_sec: `13261966.7`
 - **[PASS]** `smoke_entity_throughput`
     - chunks: `20`
     - entities: `0`
 - **[PASS]** `smoke_embedding_throughput`
     - chunks: `50`
-    - chunks_per_sec: `282.2`
-- **[PASS]** `qdrant_detailed`
-    - vectors: `10`
-    - search_results: `3`
-    - scroll_results: `5`
+    - chunks_per_sec: `465.7`
 
 ## 2. Skipped LiteLLM Components
 
@@ -60,7 +55,9 @@
 
 ## 3. Failed Non-LiteLLM Components
 
-*No failures!*
+- **[FAIL]** `qdrant_detailed` — Unexpected Response: 500 (Internal Server Error)
+Raw response content:
+b'{"status":{"error":"Service internal error: RocksDB open error: IO error: DB::Open() failed --- Unable to persist Options file: IO error: Unable to persist options.: IO error: While closing file af ...'
 
 ## 4. Bottlenecks / Throughput
 
@@ -68,32 +65,27 @@
 
 - files_parsed: `5`
 - total_chars: `5178210`
-- elapsed_seconds: `0.02`
-- chars_per_second: `258760974.9`
+- elapsed_seconds: `0.026`
+- chars_per_second: `201320622.2`
 ### chunker
 
 - chunks_created: `1`
 - text_length_chars: `18900`
-- elapsed_seconds: `0.002`
-- chars_per_second: `9996339.9`
+- elapsed_seconds: `0.001`
+- chars_per_second: `13261966.7`
 ### entity_extraction
 
 - chunks_processed: `20`
 - entities_extracted: `0`
-- elapsed_seconds: `0.001`
-- chunks_per_second: `23351.7`
+- elapsed_seconds: `0.024`
+- chunks_per_second: `842.7`
 ### embedding
 
 - chunks_embedded: `50`
-- elapsed_seconds: `0.177`
-- chunks_per_second: `282.2`
-### qdrant_detailed
-
-- collection_created: `True`
-- vectors_written: `10`
-- search_returned: `3`
-- scroll_returned: `5`
+- elapsed_seconds: `0.107`
+- chunks_per_second: `465.7`
 
 ## 5. Follow-up Tasks
 
 - [ ] Re-run with LiteLLM enabled once model-router is fully implemented.
+- [ ] Fix the above non-LiteLLM failures before next phase.

@@ -193,15 +193,15 @@ def test_thread_id_for_deterministic():
 # Test 6: dsn_from_env builds valid DSN
 # ---------------------------------------------------------------------------
 
-def test_dsn_from_env():
+def test_dsn_from_env(monkeypatch):
     """Environment-variable DSN builder includes all parts."""
     from oracle.checkpointer import dsn_from_env
 
-    os.environ["POSTGRES_USER"] = "testuser"
-    os.environ["POSTGRES_PASSWORD"] = "testpass"
-    os.environ["POSTGRES_DB"] = "testdb"
-    os.environ["POSTGRES_HOST"] = "db.example.com"
-    os.environ["POSTGRES_PORT"] = "5433"
+    monkeypatch.setenv("POSTGRES_USER", "testuser")
+    monkeypatch.setenv("POSTGRES_PASSWORD", "testpass")
+    monkeypatch.setenv("POSTGRES_DB", "testdb")
+    monkeypatch.setenv("POSTGRES_HOST", "db.example.com")
+    monkeypatch.setenv("POSTGRES_PORT", "5433")
 
     dsn = dsn_from_env()
     assert "testuser:testpass@db.example.com:5433/testdb" in dsn
@@ -209,13 +209,6 @@ def test_dsn_from_env():
     # Masked version for logging
     masked = dsn_from_env(mask_password=True)
     assert "testuser:***@db.example.com:5433/testdb" in masked
-
-    # Clean up
-    for var in [
-        "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB",
-        "POSTGRES_HOST", "POSTGRES_PORT"
-    ]:
-        os.environ.pop(var, None)
 
 
 # ---------------------------------------------------------------------------

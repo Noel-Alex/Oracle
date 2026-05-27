@@ -16,6 +16,9 @@ import structlog
 project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
 
+from dotenv import load_dotenv
+load_dotenv(project_root / ".env")
+
 from oracle.ingestion.coordinator import IngestionCoordinator, IngestionConfig
 
 logger = structlog.get_logger()
@@ -72,12 +75,12 @@ class ComprehensiveThroughputTest:
             # Embedding config
             embedding_model="jinaai/jina-embeddings-v5-text-small-retrieval",
             embedding_dim=1024,
-            embedding_batch_size=128,
+            embedding_batch_size=32,
             embedding_timeout=300,
             # Entity extraction config
-            entity_extraction_model="urchade/gliner_multi-v2.1",
+            entity_extraction_model="knowledgator/gliner-bi-base-v2.0",
             entity_extraction_types=["person", "organization", "location", "event", "date"],
-            entity_extraction_batch_size=128,
+            entity_extraction_batch_size=32,
             entity_extraction_timeout=300,
             # Vector store config
             vector_store_url="http://localhost:16333",

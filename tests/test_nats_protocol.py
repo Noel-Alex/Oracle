@@ -112,8 +112,8 @@ class TestNatsConfig:
 # Stream definition tests
 # =====================================================================
 class TestStreamDefs:
-    def test_six_streams(self):
-        assert len(STREAM_DEFS) == 6
+    def test_seven_streams(self):
+        assert len(STREAM_DEFS) == 7
 
     def test_all_streams_have_required_keys(self):
         required = {"subjects", "retention", "storage", "max_msgs", "discard", "replicas"}

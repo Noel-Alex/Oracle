@@ -26,7 +26,7 @@ litellm:
   master_key: ""
 
 neo4j:
-  uri: bolt://localhost:7687
+  uri: bolt://localhost:17687
 
 qdrant:
   host: localhost

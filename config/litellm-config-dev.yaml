@@ -1,0 +1,66 @@
+# LiteLLM Proxy Configuration — ORACLE Swarm (DEV/MOCK MODE)
+# For OpenRouter free tier, we need to use their proxy model names.
+# 
+# Model format for OpenRouter free tier: openrouter/free/<model-slug>
+# Examples:
+#   openrouter/free/openai/gpt-3.5-turbo
+#   openrouter/free/anthropic/claude-instant-1
+#   openrouter/free/deepseek/deepseek-chat-v3
+# The free tier requires X-Title header and has rate limits.
+
+model_list:
+  # ── OpenRouter Free Tier Models ──
+  - model_name: oracle-reasoning
+    litellm_params:
+      model: openrouter/deepseek/deepseek-chat-v3
+      api_key: os.environ/OPENROUTER_API_KEY
+      rpm: 10
+    model_info:
+      id: openrouter-deepseek-free
+
+  - model_name: oracle-reasoning
+    litellm_params:
+      model: openrouter/nousresearch/hermes-3-llama-3.1-405b:free
+      api_key: os.environ/OPENROUTER_API_KEY
+      rpm: 30
+    model_info:
+      id: openrouter-hermes-405b-free
+
+  - model_name: oracle-reasoning
+    litellm_params:
+      model: openrouter/undi95/tmeta-llama-3.1-70b-intl:free
+      api_key: os.environ/OPENROUTER_API_KEY
+      rpm: 30
+    model_info:
+      id: openrouter-tmeta-70b-free
+
+  # ── GLiNER Local (for extraction) ──
+  - model_name: oracle-extraction
+    litellm_params:
+      model: ollama/gliner2-base-v1
+      api_base: http://oracle-gliner:8001
+    model_info:
+      id: gliner2-local-1
+
+  # ── Local embed (TEI) ──
+  - model_name: oracle-embedding
+    litellm_params:
+      model: huggingface/BAAI/bge-small-en
+      api_base: http://oracle-tei-emb:80
+    model_info:
+      id: tei-embedding-local
+
+
+# ── Router settings ─────
+router_settings:
+  fallbacks: []
+  num_retries: 3
+  request_timeout: 120
+  cooldown_time: 60
+  enable_pre_call_checks: false
+
+litellm_settings:
+  drop_params: true
+  set_verbose: true
+  num_retries: 3
+  request_timeout: 120

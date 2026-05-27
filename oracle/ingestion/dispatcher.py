@@ -40,6 +40,8 @@ from oracle.ingestion.nats_protocol import (
     STREAM_EXTRACTION,
     STREAM_EMBEDDING,
     STREAM_GRAPH_WRITES,
+    STREAM_RESULTS,
+    STREAM_EXTRACTION_RESULTS,
     load_nats_config,
 )
 from oracle.ingestion.ledger import IngestionLedger, LedgerEntry, StageStatus
@@ -61,8 +63,8 @@ STAGE_EMBED = "embed"
 STAGE_QDRANT = "qdrant"
 STAGE_GRAPH = "graph"
 
-CAPABILITY_PARSE = "ingestion"
-CAPABILITY_CHUNK = "ingestion"
+CAPABILITY_PARSE = "ingestion.parse"
+CAPABILITY_CHUNK = "ingestion.chunk"
 CAPABILITY_EXTRACT = "extraction"
 CAPABILITY_EMBED = "embedding"
 CAPABILITY_QDRANT = "embedding"
@@ -458,33 +460,6 @@ class ChunkResultHandler(PipelineStageHandler):
         if not chunk_texts:
             return tasks
 
-        # Publish extraction task (independent stage)
-        extract_task = TaskCommandMessage(
-            correlation_id=correlation_id,
-            investigation_id=investigation_id,
-            action=TaskAction.CREATE,
-            capability=CAPABILITY_EXTRACT,
-            payload={
-                "file_path": file_path,
-                "texts": chunk_texts,
-                "chunk_ids": chunk_ids,
-                "pipeline_context": pipeline_ctx,
-            },
-            metadata={
-                "source_stage": STAGE_CHUNK,
-                "text_count": len(chunk_texts),
-            },
-        )
-        tasks.append(extract_task)
-
-        # Mark extract stage pending
-        await self._update_ledger(
-            file_path=file_path,
-            status=StageStatus.PENDING.value,
-            stage=STAGE_EXTRACT,
-            metadata={"correlation_id": correlation_id},
-        )
-
         # Publish embedding task (independent stage) — also passes chunk texts
         embed_task = TaskCommandMessage(
             correlation_id=f"{correlation_id}-embed",
@@ -573,28 +548,32 @@ class EmbedResultHandler(PipelineStageHandler):
             },
         )
 
-        # Publish graph write event
-        graph_task = TaskCommandMessage(
-            correlation_id=f"{correlation_id}-graph",
+        # Publish extraction task
+        texts = payload.get("texts", [])
+        chunk_ids = payload.get("chunk_ids", [])
+        extract_task = TaskCommandMessage(
+            correlation_id=correlation_id.replace("-embed", ""),
             investigation_id=investigation_id,
             action=TaskAction.CREATE,
-            capability=CAPABILITY_GRAPH,
+            capability=CAPABILITY_EXTRACT,
             payload={
                 "file_path": file_path,
-                "chunk_ids": payload.get("chunk_ids", []),
+                "texts": texts,
+                "chunk_ids": chunk_ids,
                 "pipeline_context": pipeline_ctx,
             },
             metadata={
                 "source_stage": STAGE_EMBED,
+                "text_count": len(texts),
             },
         )
-        tasks.append(graph_task)
+        tasks.append(extract_task)
 
         await self._update_ledger(
             file_path=file_path,
             status=StageStatus.PENDING.value,
-            stage=STAGE_GRAPH,
-            metadata={"correlation_id": f"{correlation_id}-graph"},
+            stage=STAGE_EXTRACT,
+            metadata={"correlation_id": correlation_id.replace("-embed", "")},
         )
 
         return tasks
@@ -602,12 +581,13 @@ class EmbedResultHandler(PipelineStageHandler):
 
 class ExtractResultHandler(PipelineStageHandler):
     """
-    Consumes entity extraction results.
+    Consumes entity extraction results and publishes graph write events
+    with extracted entities so they reach Neo4j.
 
     Extract result payload contains:
       - file_path
       - extracted: count
-      - entities: list
+      - entities: list of {name, type/entity_type, chunk_id, confidence, ...}
       - pipeline_context
     """
 
@@ -625,6 +605,9 @@ class ExtractResultHandler(PipelineStageHandler):
 
         payload = result.result
         file_path = payload.get("file_path", "")
+        pipeline_ctx = payload.get("pipeline_context", {})
+        correlation_id = result.correlation_id
+        investigation_id = result.investigation_id
 
         await self._update_ledger(
             file_path=file_path,
@@ -636,9 +619,34 @@ class ExtractResultHandler(PipelineStageHandler):
             },
         )
 
-        # Extract stage is a leaf — no further tasks published here.
-        # Graph writer (if wired) can consume extraction results separately.
-        return []
+        # Publish graph write event with extracted entities and chunk IDs.
+        entities = payload.get("entities", [])
+        chunk_ids = payload.get("chunk_ids", [])
+
+        graph_task = TaskCommandMessage(
+            correlation_id=f"{correlation_id}-graph",
+            investigation_id=investigation_id,
+            action=TaskAction.CREATE,
+            capability=CAPABILITY_GRAPH,
+            payload={
+                "file_path": file_path,
+                "chunk_ids": chunk_ids,
+                "entities": entities,
+                "pipeline_context": pipeline_ctx,
+            },
+            metadata={
+                "source_stage": STAGE_EXTRACT,
+                "entity_count": len(entities),
+                "chunk_count": len(chunk_ids),
+            },
+        )
+        await self._update_ledger(
+            file_path=file_path,
+            status=StageStatus.PENDING.value,
+            stage=STAGE_GRAPH,
+            metadata={"correlation_id": f"{correlation_id}-graph"},
+        )
+        return [graph_task]
 
 
 class GraphResultHandler(PipelineStageHandler):
@@ -751,28 +759,74 @@ class PipelineRouter:
         return {"processed": self._processed, "errors": self._errors}
 
     async def _consume_loop(self) -> None:
-        """Main consume loop — reads results and routes them."""
-        subject = f"oracle.results.{self.investigation_id}"
+        """Main consume loop — reads results from multiple streams and routes them."""
+        # 1. Subject for general results
+        sub_results = f"oracle.results.{self.investigation_id}"
+        # 2. Subject for extraction results
+        sub_extraction = f"oracle.results.extraction.{self.investigation_id}"
 
-        # Subscribe to results
-        sub = await self.bus.js.subscribe(
-            subject=subject,
-            stream=STREAM_EXTRACTION,  # Use a stream that covers results subjects
+        # We will create a queue to merge messages from both subscriptions
+        queue = asyncio.Queue()
+
+        async def _reader(sub_obj):
+            try:
+                async for msg in sub_obj.messages:
+                    if not self._running:
+                        break
+                    await queue.put((msg, sub_obj))
+            except asyncio.CancelledError:
+                pass
+            except Exception as e:
+                logger.error("pipeline_router_reader_error", error=str(e))
+
+        # Subscribe to general results on STREAM_RESULTS
+        sub1 = await self.bus.js.subscribe(
+            subject=sub_results,
+            stream=STREAM_RESULTS,
             durable=f"pipeline-router-{self.investigation_id}",
             manual_ack=True,
         )
 
-        async for msg in sub.messages:
-            if not self._running:
-                break
+        # Subscribe to extraction results on STREAM_EXTRACTION_RESULTS
+        sub2 = await self.bus.js.subscribe(
+            subject=sub_extraction,
+            stream=STREAM_EXTRACTION_RESULTS,
+            durable=f"pipeline-router-extract-{self.investigation_id}",
+            manual_ack=True,
+        )
 
-            try:
-                result = TaskResultMessage.from_json(msg.data)
-                await self._handle_result(result)
-                await msg.ack()
-            except Exception as e:
-                self._errors += 1
-                logger.error("pipeline_router_error error=%s", e)
+        # Start background reader tasks
+        task1 = asyncio.create_task(_reader(sub1))
+        task2 = asyncio.create_task(_reader(sub2))
+
+        try:
+            while self._running:
+                try:
+                    # Get next message from queue with timeout so we can check running status
+                    msg, sub_obj = await asyncio.wait_for(queue.get(), timeout=1.0)
+                    try:
+                        result = TaskResultMessage.from_json(msg.data)
+                        await self._handle_result(result)
+                        await msg.ack()
+                    except Exception as e:
+                        self._errors += 1
+                        logger.error("pipeline_router_process_error", error=str(e))
+                        # Nak the message on failure so it can be retried
+                        try:
+                            await msg.nak()
+                        except Exception:
+                            pass
+                    finally:
+                        queue.task_done()
+                except asyncio.TimeoutError:
+                    continue
+        except asyncio.CancelledError:
+            pass
+        finally:
+            # Cancel reader tasks
+            task1.cancel()
+            task2.cancel()
+            await asyncio.gather(task1, task2, return_exceptions=True)
 
     async def _handle_result(self, result: TaskResultMessage) -> None:
         """Route a single result through the pipeline."""
@@ -819,7 +873,9 @@ async def create_pipeline_components(
 
     Returns: (bus, ledger) tuple.
     """
-    bus_cfg = NatsConfig(url=nats_url) if nats_url else load_nats_config()
+    bus_cfg = load_nats_config()
+    if nats_url:
+        bus_cfg.url = nats_url
     bus = OracleNATSBus(cfg=bus_cfg)
     await bus.connect()
 

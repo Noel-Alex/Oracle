@@ -130,6 +130,7 @@ def _synthesizer_node(state: InvestigationState) -> dict:
             "vector_id": "qdrant-snap-001",
             "provenance_id": "prov-snap-001",
         },
+        "contradictions": [],
         "updated_at": time.time(),
     }
 
@@ -282,6 +283,7 @@ async def test_state_field_coverage(pool):
         "evidence", "tool_results", "hypotheses", "claims",
         "citations", "provenance", "worker_task_ids",
         "checkpointer_ids", "investigation_id", "started_at", "updated_at",
+        "contradictions",
     }
     for f in wrote:
         assert f in result, f"Missing field in result: {f}"
@@ -295,7 +297,7 @@ async def test_state_field_coverage(pool):
         "evidence", "tool_results", "hypotheses", "claims",
         "citations", "provenance", "worker_task_ids",
         "checkpointer_ids", "investigation_id", "thread_id",
-        "started_at", "updated_at",
+        "started_at", "updated_at", "contradictions",
     }
     for f in required_fields:
         assert f in state_schema_fields, (
@@ -378,10 +380,10 @@ def test_subschema_serialization():
     from dataclasses import asdict
     from oracle.investigation_state import (
         TaskRecord, EvidenceRecord, Hypothesis, Claim,
-        Citation, ProvenanceRef,
+        Citation, ProvenanceRef, ContradictionRecord,
     )
 
-    for cls in (TaskRecord, EvidenceRecord, Hypothesis, Claim, Citation, ProvenanceRef):
+    for cls in (TaskRecord, EvidenceRecord, Hypothesis, Claim, Citation, ProvenanceRef, ContradictionRecord):
         d = asdict(cls())
         assert isinstance(d, dict)
         # Must be JSON-serialisable
