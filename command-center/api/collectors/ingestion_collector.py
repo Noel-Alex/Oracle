@@ -33,6 +33,8 @@ class IngestionCollector:
         self._latest: dict | None = None
         self._task: asyncio.Task | None = None
         self._started_at: float | None = None
+        # Keep last non-zero snapshot indefinitely (clears on restart only)
+        self._last_nonzero_snapshot: dict | None = None
 
     # ---- lifecycle ----------------------------------------------------------
 
@@ -93,7 +95,22 @@ class IngestionCollector:
     async def _poll_loop(self) -> None:
         while True:
             try:
-                self._latest = await self._collect_snapshot_async()
+                raw = await self._collect_snapshot_async()
+                total = raw.get("total_docs", 0)
+                if total > 0:
+                    self._last_nonzero_snapshot = raw
+                    self._latest = raw
+                elif self._last_nonzero_snapshot is not None:
+                    # Keep last run data until a new run starts — never clear
+                    self._latest = {
+                        **self._last_nonzero_snapshot,
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "pipeline_status": "idle",
+                        "docs_processing": 0,
+                    }
+                else:
+                    # No data ever seen — show empty state
+                    self._latest = raw
             except Exception:
                 logger.exception("Error during ingestion metrics collection")
             await asyncio.sleep(self._interval)
@@ -126,6 +143,17 @@ class IngestionCollector:
                     docs_complete = summary_row["complete"] or 0
                     docs_failed = summary_row["failed"] or 0
                     docs_processing = summary_row["processing"] or 0
+
+                    # Count docs with at least one pending/running stage (incremental tracking)
+                    await cur.execute(
+                        """
+                        SELECT COUNT(DISTINCT ledger_id) as docs_with_pending
+                        FROM ledger_stage_status
+                        WHERE status IN ('pending', 'running')
+                        """
+                    )
+                    pending_row = await cur.fetchone()
+                    docs_pending_stages = pending_row["docs_with_pending"] if pending_row else 0
 
                     # 2. Stage breakdowns
                     await cur.execute(
@@ -242,35 +270,83 @@ class IngestionCollector:
                             "correlation_id": r["correlation_id"] or ""
                         })
 
-                    # 5. Bottleneck analysis
+                    # 5. Smart Bottleneck Detection — throughput-ratio analysis
                     bottlenecks = []
-                    for stage_data in stages:
-                        q_depth = stage_data["queue_depth"]
-                        avg_latency = stage_data["avg_latency_ms"]
-                        stage_name = stage_data["name"]
+                    pipeline_stages = ["parse", "chunk", "extract", "embed"]
 
-                        if q_depth > 50:
-                            bottlenecks.append({
-                                "stage": stage_name,
-                                "severity": "critical",
-                                "description": f"Stage '{stage_name}' has a severe backlog of {q_depth} pending files.",
-                                "impact_estimate": "Critical pipeline delays; downstream tasks are starved."
-                            })
-                        elif q_depth > 10:
-                            bottlenecks.append({
-                                "stage": stage_name,
-                                "severity": "medium",
-                                "description": f"Stage '{stage_name}' queue depth is growing ({q_depth} files).",
-                                "impact_estimate": "Minor queue latency accumulating."
-                            })
+                    # Collect per-stage metrics from pipeline stages
+                    stage_metrics: dict[str, dict] = {}
+                    for s in stages:
+                        if s["name"] in pipeline_stages:
+                            stage_metrics[s["name"]] = s
 
-                        if avg_latency and avg_latency > 30000:
-                            bottlenecks.append({
-                                "stage": stage_name,
-                                "severity": "high",
-                                "description": f"Stage '{stage_name}' takes average of {avg_latency/1000:.1f}s per file.",
-                                "impact_estimate": "Reduced overall pipeline throughput."
-                            })
+                    # Ratio-based bottleneck: find slowest vs fastest stage
+                    if stage_metrics and total_docs > 0:
+                        max_proc = max(sm["processed_count"] for sm in stage_metrics.values())
+                        min_proc = min(sm["processed_count"] for sm in stage_metrics.values())
+                        max_stage = next(k for k, v in stage_metrics.items() if v["processed_count"] == max_proc)
+                        min_stage = next(k for k, v in stage_metrics.items() if v["processed_count"] == min_proc)
+
+                        if max_proc > 0 and min_proc < max_proc:
+                            gap_pct = (1 - min_proc / max_proc) * 100
+
+                            if gap_pct > 70:
+                                bottlenecks.append({
+                                    "stage": min_stage,
+                                    "severity": "critical",
+                                    "description": f"Stage '{min_stage}' severely bottlenecking — {gap_pct:.0f}% behind '{max_stage}' ({min_proc} vs {max_proc} docs). Downstream stages starved.",
+                                    "impact_estimate": f"Pipeline throughput limited to {(total_docs / max(total_docs - min_proc, 1)):.1f}x instead of linear scaling.",
+                                })
+                            elif gap_pct > 30:
+                                bottlenecks.append({
+                                    "stage": min_stage,
+                                    "severity": "medium",
+                                    "description": f"Stage '{min_stage}' lagging {gap_pct:.0f}% behind '{max_stage}' ({min_proc} vs {max_proc} docs).",
+                                    "impact_estimate": "Minor imbalance; monitor if gap widens.",
+                                })
+
+                        # Latency outlier: single stage > 5x average of others
+                        latencies = [(k, v.get("avg_latency_ms", 0) or 0) for k, v in stage_metrics.items()]
+                        valid_lats = [(k, l) for k, l in latencies if l > 0]
+                        if len(valid_lats) >= 2:
+                            avg_lat = sum(l for _, l in valid_lats) / len(valid_lats)
+                            for sname, lat in valid_lats:
+                                if avg_lat > 0 and lat > 5 * avg_lat:
+                                    bottlenecks.append({
+                                        "stage": sname,
+                                        "severity": "critical",
+                                        "description": f"Stage '{sname}' latency {lat/1000:.1f}s is {lat/avg_lat:.0f}x higher than pipeline average ({avg_lat/1000:.1f}s).",
+                                        "impact_estimate": f"Stage '{sname}' dominates end-to-end processing time.",
+                                    })
+
+                        # Queue depth warnings (existing logic, refined)
+                        for sdata in stages:
+                            q_depth = sdata["queue_depth"]
+                            if q_depth > 50:
+                                bottlenecks.append({
+                                    "stage": sdata["name"],
+                                    "severity": "critical",
+                                    "description": f"Stage '{sdata['name']}' has {q_depth} files queued — backlog growing.",
+                                    "impact_estimate": "Critical pipeline delays; downstream tasks are starved.",
+                                })
+                            elif q_depth > 10:
+                                bottlenecks.append({
+                                    "stage": sdata["name"],
+                                    "severity": "medium",
+                                    "description": f"Stage '{sdata['name']}' queue depth rising ({q_depth} files).",
+                                    "impact_estimate": "Minor queue latency accumulating.",
+                                })
+
+                    # Deduplicate — keep only most severe bottleneck per stage
+                    seen_stages: set[str] = set()
+                    deduped: list[dict] = []
+                    severity_order = {"critical": 3, "high": 2, "medium": 1}
+                    bottlenecks.sort(key=lambda b: severity_order.get(b["severity"], 0), reverse=True)
+                    for b in bottlenecks:
+                        if b["stage"] not in seen_stages:
+                            seen_stages.add(b["stage"])
+                            deduped.append(b)
+                    bottlenecks = deduped
 
                     # 6. Throughput history bucketed by minute for the last 15 minutes
                     await cur.execute(
@@ -294,8 +370,45 @@ class IngestionCollector:
                             "rate_per_min": int(r["rate"] or 0)
                         })
 
+                    # 7. Per-stage doc counts (how many docs completed each stage)
+                    await cur.execute(
+                        """
+                        SELECT
+                            stage,
+                            COUNT(DISTINCT ledger_id) as doc_count
+                        FROM ledger_stage_status
+                        WHERE status = 'complete'
+                        GROUP BY stage
+                        """
+                    )
+                    stage_doc_rows = await cur.fetchall()
+                    stage_doc_counts: dict[str, int] = {}
+                    for r in stage_doc_rows:
+                        stage_doc_counts[r["stage"]] = int(r["doc_count"] or 0)
+                    # Ensure all stages are represented
+                    for s in self.STAGES:
+                        if s not in stage_doc_counts:
+                            stage_doc_counts[s] = 0
+
+                    # 8. Average document processing time and ETA
+                    await cur.execute(
+                        """
+                        SELECT
+                            AVG(EXTRACT(EPOCH FROM (updated_at - created_at)) * 1000) as avg_doc_time_ms
+                        FROM ingestion_ledger
+                        WHERE status = 'complete'
+                        """
+                    )
+                    avg_row = await cur.fetchone()
+                    avg_doc_time_ms = float(avg_row["avg_doc_time_ms"]) if avg_row and avg_row["avg_doc_time_ms"] else None
+
+                    remaining_docs = total_docs - docs_complete
+                    estimated_time_remaining_ms = None
+                    if avg_doc_time_ms and remaining_docs > 0:
+                        estimated_time_remaining_ms = avg_doc_time_ms * remaining_docs
+
                     pipeline_status = "idle"
-                    if docs_processing > 0:
+                    if docs_processing > 0 or docs_pending_stages > 0:
                         pipeline_status = "running"
                     elif docs_failed > 0 and total_docs == docs_failed:
                         pipeline_status = "error"
@@ -309,10 +422,14 @@ class IngestionCollector:
                         "docs_complete": docs_complete,
                         "docs_processing": docs_processing,
                         "docs_failed": docs_failed,
+                        "docs_pending_stages": docs_pending_stages,
                         "throughput": throughput,
                         "ledger_entries": ledger_entries,
                         "errors": errors,
                         "bottlenecks": bottlenecks,
+                        "stage_doc_counts": stage_doc_counts,
+                        "avg_doc_time_ms": avg_doc_time_ms,
+                        "estimated_time_remaining_ms": estimated_time_remaining_ms,
                     }
 
         except Exception as e:
@@ -342,8 +459,12 @@ class IngestionCollector:
             "docs_complete": 0,
             "docs_processing": 0,
             "docs_failed": 0,
+            "docs_pending_stages": 0,
             "throughput": [],
             "ledger_entries": [],
             "errors": [],
             "bottlenecks": [],
+            "stage_doc_counts": {s: 0 for s in self.STAGES},
+            "avg_doc_time_ms": None,
+            "estimated_time_remaining_ms": None,
         }

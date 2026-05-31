@@ -1,1 +1,0 @@
-# Fix nats-init to install nats-py before running the script
