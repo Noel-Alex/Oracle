@@ -99,7 +99,7 @@ class FalkorDBAdapter(GraphDatabaseAdapter):
         for attempt in range(max_retries + 1):
             try:
                 res = await self._graph.query(query, parameters)
-                
+
                 # Convert results to List[Dict]
                 # res.header is [[type, name], ...]
                 keys = [col[1] for col in res.header] if res.header else []
@@ -116,7 +116,7 @@ class FalkorDBAdapter(GraphDatabaseAdapter):
                 last_exception = exc
                 exc_name = type(exc).__name__
                 is_transient = "Connection" in exc_name or "Timeout" in exc_name or "BusyLoading" in exc_name
-                
+
                 if is_transient and attempt < max_retries:
                     backoff = min(0.5 * (2 ** attempt), 10)
                     logger.warning(
@@ -139,6 +139,94 @@ class FalkorDBAdapter(GraphDatabaseAdapter):
             {"batch": batch_params},
             timeout=timeout,
         )
+
+    async def write_entities_batch(
+        self,
+        entities: List[Dict[str, str]],
+        timeout: float = 60.0,
+    ) -> int:
+        """Batch-write entity nodes using UNWIND for high throughput.
+
+        Args:
+            entities: List of {name, label} dicts
+            timeout: Query timeout
+
+        Returns:
+            Number of entities written
+        """
+        if not entities:
+            return 0
+
+        # Deduplicate
+        seen = set()
+        unique = []
+        for e in entities:
+            key = (e["name"], e.get("label", "Entity"))
+            if key not in seen:
+                seen.add(key)
+                unique.append(e)
+
+        # UNWIND batch in chunks of 500 to avoid query timeout
+        total_written = 0
+        chunk_size = 500
+
+        for i in range(0, len(unique), chunk_size):
+            chunk = unique[i:i + chunk_size]
+            query = """
+                UNWIND $entities AS ent
+                MERGE (e:Entity:%(label)s {name: ent.name})
+                ON CREATE SET e.created_at = timestamp()
+            """ % {"label": chunk[0].get("label", "Entity")} if len(set(e.get("label", "Entity") for e in chunk)) == 1 else """
+                UNWIND $entities AS ent
+                MERGE (e:Entity {name: ent.name})
+                ON CREATE SET e.label = ent.label, e.created_at = timestamp()
+            """
+
+            params = {"entities": chunk}
+            await self.run_query(query, params, timeout=timeout)
+            total_written += len(chunk)
+
+        return total_written
+
+    async def write_edges_batch(
+        self,
+        edges: List[Dict[str, str]],
+        timeout: float = 60.0,
+    ) -> int:
+        """Batch-write edges using UNWIND for high throughput.
+
+        Args:
+            edges: List of {source, target, relation} dicts
+            timeout: Query timeout
+
+        Returns:
+            Number of edges written
+        """
+        if not edges:
+            return 0
+
+        total_written = 0
+        chunk_size = 500
+
+        for i in range(0, len(edges), chunk_size):
+            chunk = edges[i:i + chunk_size]
+            query = """
+                UNWIND $edges AS edge
+                MATCH (a:Entity {name: edge.source})
+                MATCH (b:Entity {name: edge.target})
+                CREATE (a)-[:%(relation)s]->(b)
+            """ % {"relation": chunk[0].get("relation", "COOCCURS_WITH")} if len(set(e.get("relation", "COOCCURS_WITH") for e in chunk)) == 1 else """
+                UNWIND $edges AS edge
+                MATCH (a:Entity {name: edge.source})
+                MATCH (b:Entity {name: edge.target})
+                CREATE (a)-[r:COOCCURS_WITH {type: edge.relation}]->(b)
+            """
+
+            params = {"edges": chunk}
+            await self.run_query(query, params, timeout=timeout)
+            total_written += len(chunk)
+
+        return total_written
 
 
 class Neo4jAdapter(GraphDatabaseAdapter):

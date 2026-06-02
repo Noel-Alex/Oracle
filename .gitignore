@@ -96,12 +96,41 @@ test_corpus_text_only/
 oracle.egg-info/
 __version__.py.bak
 
+# Local-only corpora and generated project artifacts
+/.graphify_*.json
+/backups/
+/benchmark_results/
+/bible_kjv.txt
+/graphify-out/
+/oracle/graphify-out/
+/oracle/corpus/
+/oracle/data/
+/oracle/logs/
+/oracle/oracle_data/
+/oracle/test_corpus/
+/test_corpus/
+/tests/e2e_output/
+/tests/e2e_results*.json
+/data/
+
 # Data and models
 data/
 models/
+
+# Benchmark data and reports
+benchmark_corpus/
+benchmark_corpus_v2/
+reports/benchmarks/
+tests/large_scale_corpus/
+reports/benchmark_1000_docs.json
+tests/benchmark_nats_results_*.json
+tests/archive/
+tests/enrichment_test_pairs.json
+command-center/frontend/graphify-out/
 
 # Reports and temp
 temp/
 STATUS_SUMMARY.md
 reports/temp/
 reports/draft/
+pdfs/

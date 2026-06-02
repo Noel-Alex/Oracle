@@ -1,0 +1,228 @@
+/* Document Progress Bar — multi-segment pipeline progress */
+
+.doc-progress {
+  margin-bottom: var(--space-4);
+}
+
+.doc-progress--empty {
+  opacity: 0.6;
+}
+
+.doc-progress-empty-bar {
+  height: 10px;
+  border-radius: 6px;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  margin-bottom: var(--space-2);
+}
+
+.doc-progress-empty-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+/* ── Bar Track ── */
+
+.doc-progress-bar-track {
+  display: flex;
+  height: 32px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  margin-bottom: var(--space-3);
+  position: relative;
+}
+
+.doc-progress--compact .doc-progress-bar-track {
+  height: 18px;
+  border-radius: 6px;
+}
+
+/* ── Segments ── */
+
+.doc-progress-segment {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  min-width: 0;
+  transition: width 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.doc-progress-segment:first-child {
+  border-radius: 9px 0 0 9px;
+}
+
+.doc-progress-segment:last-child {
+  border-radius: 0 9px 9px 0;
+}
+
+.doc-progress--compact .doc-progress-segment:first-child {
+  border-radius: 5px 0 0 5px;
+}
+
+.doc-progress--compact .doc-progress-segment:last-child {
+  border-radius: 0 5px 5px 0;
+}
+
+/* Shimmer animation */
+.doc-progress-shimmer {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.08) 25%,
+    rgba(255, 255, 255, 0.15) 50%,
+    rgba(255, 255, 255, 0.08) 75%,
+    transparent 100%
+  );
+  animation: shimmer-slide 2.5s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes shimmer-slide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
+}
+
+/* Segment labels */
+.doc-progress-segment-label {
+  font-size: 0.65rem;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.doc-progress-segment-pct {
+  font-size: 0.6rem;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.75);
+  margin-left: 6px;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* Remaining (grey) */
+.doc-progress-remaining {
+  background: rgba(255, 255, 255, 0.02);
+  border-left: 1px dashed rgba(255, 255, 255, 0.06);
+  transition: width 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* ── Info Row ── */
+
+.doc-progress-info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.doc-progress-counts {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+}
+
+.doc-progress-count-value {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.doc-progress-count-sep {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  margin: 0 1px;
+}
+
+.doc-progress-count-total {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.doc-progress-count-label {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  margin-left: var(--space-2);
+}
+
+.doc-progress-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+
+/* ── Legend ── */
+
+.doc-progress-legend {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.doc-progress-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.68rem;
+  color: var(--text-secondary);
+}
+
+.doc-progress-legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.doc-progress-legend-count {
+  color: var(--text-muted);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Timing ── */
+
+.doc-progress-timing {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+}
+
+.doc-progress-timing-label {
+  color: var(--text-muted);
+}
+
+.doc-progress-timing-value {
+  color: var(--text-secondary);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  margin-right: var(--space-2);
+}
+
+.doc-progress-eta {
+  color: var(--accent);
+}
+
+.doc-progress-clock {
+  color: var(--accent);
+  opacity: 0.8;
+}

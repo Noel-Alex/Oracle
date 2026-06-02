@@ -57,31 +57,6 @@ export interface SystemMetrics {
 
 export type Health = 'healthy' | 'warning' | 'critical';
 
-export interface InvestigationJob {
-  id: string;
-  title: string;
-  type: string;
-  priority: 'high' | 'medium' | 'low';
-  status: string;
-  created_at: string;
-  agent_name: string;
-}
-
-export interface WorkerStatus {
-  id: string;
-  name: string;
-  status: 'healthy' | 'busy' | 'error' | 'idle';
-}
-
-export interface ModelInfo {
-  name: string;
-  version: string;
-  status: 'ready' | 'loading' | 'error';
-  memory_mb: number;
-  requests_handled: number;
-  avg_latency_ms: number;
-}
-
 export interface Alert {
   message: string;
   level: 'info' | 'warning' | 'error';

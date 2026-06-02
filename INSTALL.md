@@ -1,158 +1,286 @@
 # ORACLE Installation Guide
 
-> Getting ORACLE running — from a fresh machine to a working research agent.
+> Verified bring-up steps for the current repository state.
 
-**Estimated time:** 30-60 minutes (most is waiting for Docker).
+**Estimated time:** 15-30 minutes on a warm machine, longer if Docker images and models need to download.
 
----
+## What You Need
 
-## What you need
+- Linux
+- Docker with the Compose plugin
+- Python `3.12`
+- Node.js and npm
+- One LLM provider key for LiteLLM
+- Optional NVIDIA GPU for dockerized `tei-emb` and `gliner`
 
-- Linux with Docker and Docker Compose
-- NVIDIA GPU with CUDA 12+ (for GLiNER2 + embedding acceleration)
-- One API key (OpenRouter free tier works)
-- 16GB+ RAM, 40GB+ disk, CUDA 12+
+- Optional NVIDIA GPU with 12GB+ VRAM for `tei-emb`, `gliner`, `coref`, and `relex` (inline relation extraction). All four GPU services co-exist at ~7.8GB.
 
----
-
-## 1. Clone and enter the repo
+## 1. Clone the Repo
 
 ```bash
 git clone <your-repo-url> oracle
 cd oracle
 ```
 
----
-
-## 2. Configure environment
-
-Copy the template and fill in your keys.
+## 2. Configure `.env`
 
 ```bash
 cp .env.example .env
 ```
 
-Edit `.env` with at minimum:
+Set at least:
 
 ```bash
-# Required — get a free key at openrouter.com/keys
-OPENROUTER_API_KEY=sk-or-v1-...
-
-# Required — any 32-char hex string
-LITELLM_MASTER_KEY=$(openssl rand -hex 32)
-
-# Required — any strong password
-NEO4J_PASSWORD=<your-neo4j-password>
-POSTGRES_PASSWORD=<your-postgres-password>
-NATS_AUTH_TOKEN=<your-nats-token>
+POSTGRES_PASSWORD=<strong-password>
+NATS_AUTH_TOKEN=<strong-token>
+LITELLM_MASTER_KEY=<32-byte-hex>
+OPENROUTER_API_KEY=<or another provider key>
 ```
 
-Everything else can stay at defaults for a first install.
-
----
-
-## 3. Start infrastructure
+Generate the LiteLLM master key with:
 
 ```bash
-./scripts/bootstrap.sh
+openssl rand -hex 32
 ```
 
-This pulls images, starts services, and waits for health checks. It can take 5-10 minutes on first run while it downloads Neo4j, Qdrant, and the rest.
-
-When it finishes, you will see:
-
-```
-[OK] Phase 0 infrastructure is ready.
-
-Service endpoints:
-  PostgreSQL:  localhost:15432
-  NATS:        localhost:4222
-  NATS mon:    localhost:8222
-  LiteLLM:     localhost:4000
-  Neo4j:       localhost:17474 (browser), localhost:17687 (bolt)
-  Qdrant:      localhost:16333
-```
-
-Test each one:
+## 3. Start The Core Docker Stack
 
 ```bash
-curl -s http://localhost:17474 | head -n1  # Neo4j
+docker compose up -d
 ```
+
+This starts:
+
+- `postgres`
+- `nats`
+- `litellm`
+- `falkordb`
+- `falkordb-browser`
+- `qdrant`
+- `worker`
+
+Check status:
 
 ```bash
-curl -s http://localhost:4000/health          # LiteLLM
+docker compose ps
 ```
 
----
+## 4. Initialize NATS JetStream
 
-## 4. Verify installation
+This is a required post-start step for the current setup.
 
 ```bash
-python -m pytest tests/e2e_validation.py -xvs
+docker compose --profile manual-start up nats-init
 ```
 
-If `pytest` is not available, install it first:
+The expected summary looks like:
+
+```text
+Summary: 0 created, 7 existing, 0 errors
+Done.
+```
+
+## 5. Verify Core Endpoints
 
 ```bash
-pip install pytest pytest-asyncio
+curl -fsS http://127.0.0.1:8222/healthz
+curl -fsS http://127.0.0.1:16333/healthz
+curl -fsS http://127.0.0.1:4000/health/liveliness
+curl -fsS http://127.0.0.1:18080/health
 ```
 
-Expected: all tests pass. If anything fails, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
+Expected responses:
 
----
+- NATS: `{"status":"ok"}` or `ok`
+- Qdrant: `healthz check passed`
+- LiteLLM: `"I'm alive!"`
+- Worker: `{"status": "ok"}`
 
-## 5. Start a GPU worker (optional, on the same or another GPU node)
-
-**On the controller machine with a GPU:**
+## 6. Optional: Start Monitoring
 
 ```bash
-docker compose --profile gpu up -d tei-emb gliner
+docker compose -f monitoring/docker-compose.monitoring.yml up -d
+docker compose -f monitoring/docker-compose.monitoring.yml ps
 ```
 
-Verify GPU services:
+Useful URLs:
+
+- Grafana: `http://localhost:13000`
+- Prometheus: `http://localhost:19090`
+- Loki: `http://localhost:13100`
+- Alertmanager: `http://localhost:19093`
+
+## 7. Optional: Start GPU Services
+
+If the host has a working NVIDIA runtime:
 
 ```bash
-curl -s http://localhost:7997/health  # TEI
-curl -s http://localhost:8001/health   # GLiNER
+docker compose --profile gpu up -d tei-emb gliner coref relex
 ```
 
----
-
-## 6. Start the ingestion worker
+Verify:
 
 ```bash
-docker compose --profile gpu up -d worker
+curl -fsS http://127.0.0.1:7997/health    # TEI embeddings
+curl -fsS http://127.0.0.1:8001/health    # GLiNER-bi-v2 entity extraction (5,400 ent/sec)
+curl -fsS http://127.0.0.1:8003/health    # F-COREF pronoun resolution (344 chunks/sec)
+curl -fsS http://127.0.0.1:8004/health    # GLiNER-Relex inline relation extraction (317 rel/sec)
 ```
 
-Check the worker health endpoint:
+Notes:
+
+- `tei-emb` is required for the current embedding path.
+- `gliner` runs GLiNER-bi-v2 (bi-encoder) for entity extraction. Optional if local Python can load it directly.
+- `coref` runs F-COREF for pronoun resolution. Optional — set `ORACLE_ENABLE_COREF=true` to enable.
+- `relex` hosts GLiNER-Relex-large (530M params) for inline relation extraction during the extraction phase. First startup downloads the model (~2GB, 1-2 min). No capability flag needed — runs automatically when `ORACLE_RELEX_URL` is set (defaults to `http://localhost:8004`).
+- **GPU memory**: All four GPU services co-exist at ~7.8GB VRAM on a 12GB card (TEI ~2GB, GLiNER-bi ~370MB, coref ~500MB, Relex ~3GB).
+- vLLM (MiniCPM5-1B, `:8002`) is deprecated but kept as optional fallback. Only used when `ORACLE_ENABLE_DEPRECATED_ENRICHMENT=1` AND `ORACLE_ENRICHMENT_BACKEND=vllm`. Do not use in new deployments.
+
+### 7.1 Verify Relex Relation Extraction
+
+Run the Relex integration tests:
 
 ```bash
-curl -s http://localhost:18080/health
+# Full test suite — health, model load, accuracy on 25 pairs, throughput, no-hallucination
+python tests/test_relex_enrichment.py
 ```
 
----
+Requirements: `pip install httpx`.
 
-## Next steps
+For legacy vLLM tests (only if vLLM is running and `ORACLE_ENABLE_DEPRECATED_ENRICHMENT=1`):
 
-- **Add more workers:** See [WORKER_GUIDE.md](WORKER_GUIDE.md)
-- **Configure more models:** See [ENV_REFERENCE.md](ENV_REFERENCE.md)
-- **Run the first investigation:** See the `oracle/` CLI — `python -m oracle.cli --help`
-- **Troubleshoot:** See [TROUBLESHOOTING.md](TROUBLESHOOTING.md)
+```bash
+python tests/test_vllm_enrichment.py --smoke
+```
 
----
+## 8. Start the Command Center Backend
 
-## Quick commands reference
+Run this from the repo root:
 
-| Command | Purpose |
-|---------|---------|
-| `docker compose up -d` | Start all core services |
-| `docker compose --profile gpu up -d` | Start GPU services |
-| `docker compose --profile monitoring up -d` | Start Prometheus + Grafana |
-| `docker compose logs -f <service>` | Watch a specific service |
-| `docker compose down` | Stop everything |
-| `docker compose down -v` | Stop and wipe data volumes |
-| `python -m pytest tests/e2e_validation.py -xvs` | Run E2E validation |
+```bash
+set -a
+source .env
+export ORACLE_LEDGER_DSN="postgresql://oracle:${POSTGRES_PASSWORD}@localhost:15432/oracle"
+export FALKORDB_HOST=localhost
+export FALKORDB_PORT=17379
+.venv/bin/python command-center/api/main.py
+```
 
----
+Expected backend URL:
 
-*Last updated: 2026-05-17*
+- `http://localhost:8010`
+
+Health check:
+
+```bash
+curl -fsS http://127.0.0.1:8010/health
+```
+
+## 9. Start The Frontend
+
+In another terminal:
+
+```bash
+cd command-center/frontend
+npm run dev -- --host 0.0.0.0
+```
+
+Expected frontend URL:
+
+- `http://localhost:5173`
+
+The Vite dev server proxies:
+
+- `/api/*` to `http://localhost:8010`
+- `/ws/*` to `ws://localhost:8010`
+
+## 10. Run A Verified Ingestion Smoke Test
+
+This is the fastest end-to-end validation path that was verified against the current repo.
+
+```bash
+mkdir -p tmp/oracle-smoke-corpus
+cat <<'EOF' > tmp/oracle-smoke-corpus/sample_text.txt
+ORACLE smoke test input.
+This file verifies local file discovery and text parsing.
+EOF
+
+cat <<'EOF' > tmp/oracle-smoke-corpus/machine_learning.md
+# Machine Learning Smoke Document
+
+Embeddings map text into vectors.
+Entity extraction should identify organizations, locations, and dates when present.
+EOF
+
+.venv/bin/python tests/test_complete_e2e.py \
+  --corpus tmp/oracle-smoke-corpus \
+  --output tmp/oracle-smoke-output
+```
+
+Expected result:
+
+```text
+Overall: PASS
+```
+
+The smoke pass verifies:
+
+- file discovery
+- document parsing
+- semantic chunking
+- embeddings via `tei-emb`
+- Qdrant storage
+- entity extraction
+
+## 11. Run The Kept Throughput Validation
+
+The main retained end-to-end validation path is the LiteLLM-free throughput run:
+
+```bash
+ORACLE_E2E_SKIP_LITELLM=1 .venv/bin/python tests/test_e2e_without_litellm.py
+```
+
+Artifacts:
+
+- Markdown report: `reports/e2e-without-litellm-report.md`
+- JSON result: `tests/e2e_results_no_litellm.json`
+
+## Verified URLs
+
+- Frontend: `http://localhost:5173`
+- Backend: `http://localhost:8010`
+- Backend health: `http://localhost:8010/health`
+- FalkorDB browser: `http://localhost:13500`
+- LiteLLM: `http://localhost:4000`
+- NATS monitor: `http://localhost:8222`
+- Qdrant dashboard: `http://localhost:16333/dashboard`
+- Grafana: `http://localhost:13000`
+
+## Current Caveats
+
+- The compose file uses **FalkorDB**, not Neo4j, as the active graph service.
+- A stale `oracle-neo4j` container may show up as an orphan from older runs.
+- The dockerized `worker` currently logs recurring NATS `fetch_error` messages even after `nats-init` and a restart. Container health is green, but treat that worker path as noisy until fixed.
+
+## Shutdown
+
+```bash
+docker compose down
+docker compose -f monitoring/docker-compose.monitoring.yml down
+```
+
+Wipe persisted volumes only if you want a full reset:
+
+```bash
+docker compose down -v
+docker compose -f monitoring/docker-compose.monitoring.yml down -v
+```
+
+## Related Docs
+
+- [README.md](README.md)
+- [TROUBLESHOOTING.md](TROUBLESHOOTING.md)
+- [WORKER_GUIDE.md](WORKER_GUIDE.md)
+- [monitoring/README.md](monitoring/README.md)
+
+*Last updated: 2026-05-31*

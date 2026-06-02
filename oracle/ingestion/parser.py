@@ -366,8 +366,11 @@ class DocumentParser:
                 
         except Exception as e:
             logger.error("docling_preload_failed", error=str(e))
-            # Don't raise - allow parser to work without preloading
-    
+            # Mark as "done" even on failure so we don't retry every time a
+            # DocumentParser is constructed — attempting the same failing import
+            # thousands of times burns CPU for zero benefit.
+            DocumentParser._docling_preloaded = True
+
     def _get_docling_converter(self) -> Optional[Any]:
         """
         Get the cached Docling converter, creating it if necessary.
@@ -660,14 +663,16 @@ class DocumentParser:
         Strategy: Try lite parse first (fast, no-ocr), fall back to docling if needed.
         Most academic papers have embedded text and don't need OCR.
         """
+        result = None
+
         # Try lite parse first (fast, no-ocr mode)
         if self._liteparse_available:
             try:
                 logger.info("trying_lite_parse_first", file_path=file_path)
                 result = await self._parse_pdf_liteparse(file_path)
-                
+
                 # Check if lite parse produced meaningful content
-                if result.success and result.content and len(result.content.strip()) > 100:
+                if result.success and result.content and len(result.content.strip()) > 10:
                     logger.info(
                         "lite_parse_successful",
                         file_path=file_path,
@@ -680,21 +685,35 @@ class DocumentParser:
                         file_path=file_path,
                         char_count=len(result.content) if result.content else 0,
                     )
-                    # Fall through to docling if available
+                    # Fall through to docling only if available AND converter can be created
             except Exception as e:
                 logger.warning("lite_parse_failed", file_path=file_path, error=str(e))
-                # Fall through to docling if available
-        
-        # Fall back to docling if available
-        if self._docling_available:
+                # Fall through to docling only if available AND converter can be created
+
+        # Fall back to docling only if the converter can actually be created.
+        # _get_docling_converter() returns None when internal imports (e.g.
+        # AutoProcessor from transformers) fail even though the docling package
+        # is installed. In that case, accept whatever lite parse produced.
+        if self._docling_available and self._get_docling_converter() is not None:
             try:
                 logger.info("falling_back_to_docling", file_path=file_path)
                 return await self._parse_pdf_docling(file_path)
             except Exception as e:
                 logger.error("docling_parse_failed", file_path=file_path, error=str(e))
                 raise
-        else:
-            raise RuntimeError("No PDF parser available")
+
+        # If lite parse produced a result (even with short content), return it.
+        # Raising "No PDF parser available" would trigger retry logic that burns
+        # 3 × retry_delay for every small/unparseable PDF.
+        if result is not None:
+            logger.info(
+                "returning_lite_parse_as_is_no_docling_fallback",
+                file_path=file_path,
+                char_count=len(result.content) if result.content else 0,
+            )
+            return result
+
+        raise RuntimeError("No PDF parser available")
     
     async def _parse_pdf_docling(self, file_path: str) -> ParsedDocument:
         """Parse PDF using Docling with cached converter."""

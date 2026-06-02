@@ -17,7 +17,7 @@ export async function fetchModels(): Promise<ModelInfo[]> {
 
 export async function fetchAnalytics(): Promise<AnalyticsSummary | null> {
   try {
-    const res = await fetch('/api/analytics');
+    const res = await fetch('/api/analytics/');
     if (!res.ok) return lastAnalytics;
     const data = await res.json() as AnalyticsSummary;
     lastAnalytics = data;

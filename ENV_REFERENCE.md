@@ -51,6 +51,31 @@ Every variable ORACLE reads, what it does, and what values are accepted.
 - **Optional.** For Ollama or local vLLM providers.
 - **Example:** `ollama` (Ollama does not need a real key)
 
+### `ORACLE_RELEX_URL`
+- **Optional.** URL for the GLiNER-Relex inline relation extraction service. Relex is called during the extraction phase (ExtractResultHandler) to extract typed relationships between entities detected by GLiNER. These relationships are merged with pattern-based relationships before writing to FalkorDB.
+- **Default:** `http://localhost:8004`
+- **Docker:** `http://relex:8004` (service name on oracle-swarm network)
+
+### `ORACLE_RELEX_ENTITY_THRESHOLD`
+- **Optional.** Minimum confidence score for Relex to accept an entity span. Entities below this threshold are discarded.
+- **Default:** `0.3`
+- **Range:** `0.0` – `1.0`
+
+### `ORACLE_RELEX_RELATION_THRESHOLD`
+- **Optional.** Minimum confidence score for Relex to accept a relation between two entities. Relations below this threshold are discarded before merging with pattern relationships.
+- **Default:** `0.5`
+- **Range:** `0.0` – `1.0`
+
+### `ORACLE_COREF_URL`
+- **Optional.** URL for the F-COREF pronoun resolution service.
+- **Default:** `http://localhost:8003`
+- **Docker:** `http://coref:8003` (service name on oracle-swarm network)
+
+### `ORACLE_ENRICHMENT_BACKEND`
+- **Optional (deprecated).** Which enrichment backend to use. This only takes effect when `ORACLE_ENABLE_DEPRECATED_ENRICHMENT=1` is set (post-hoc enrichment pipeline). The inline Relex path ignores this variable — it always uses the Relex encoder backend.
+- **Default:** `relex`
+- **Allowed:** `relex` (GLiNER-Relex encoder-based), `vllm` (deprecated MiniCPM5-1B autoregressive)
+
 ### `LITELLM_MASTER_KEY`
 - **Required (secret).** Generate with `openssl rand -hex 32`.
 - **Example:** `a1b2c3d4...`
@@ -66,12 +91,35 @@ Every variable ORACLE reads, what it does, and what values are accepted.
 
 ---
 
-## Neo4j
+## FalkorDB
+
+FalkorDB is the active graph database. It is Redis-based with Cypher query support.
+
+### `FALKORDB_HOST`
+- **Optional.** FalkorDB server hostname.
+- **Default:** `localhost`
+- **Example:** `192.168.1.100`
+
+### `FALKORDB_PORT`
+- **Optional.** FalkorDB server port.
+- **Default:** `17379`
+
+### `FALKORDB_PASSWORD`
+- **Optional (secret).** FalkorDB password (if authentication is enabled).
+- **Default:** (empty — no password)
+
+### `FALKORDB_GRAPH_NAME`
+- **Optional.** Name of the graph database within FalkorDB.
+- **Default:** `oracle`
+
+## Neo4j (legacy / optional fallback)
+
+Neo4j is no longer the default graph database. It remains supported as an optional fallback for existing deployments.
 
 ### `NEO4J_PASSWORD`
-- **Required (secret).** Password for Neo4j `neo4j` user.
+- **Optional (secret).** Password for Neo4j `neo4j` user.
 - **Example:** `neo4j_oracle_commit`
-- **Note:** The username is hardcoded to `neo4j`.
+- **Note:** The username is hardcoded to `neo4j`. Only used if FalkorDB is unavailable.
 
 ---
 
@@ -97,6 +145,12 @@ Every variable ORACLE reads, what it does, and what values are accepted.
 - **Optional.** URL for the GLiNER2 entity extraction service.
 - **Default:** `http://oracle-gliner:8001`
 
+### `VLLM_URL`
+- **Optional (deprecated).** URL for the vLLM OpenAI-compatible API endpoint hosting MiniCPM5-1B. Only used when `ORACLE_ENABLE_DEPRECATED_ENRICHMENT=1` is set AND `ORACLE_ENRICHMENT_BACKEND=vllm`. The vLLM pipeline is superseded by inline GLiNER-Relex (317 rel/sec vs ~0.04 pairs/sec). Do not use in new deployments.
+- **Default:** `http://localhost:8002/v1`
+- **Docker:** `http://vllm:8002/v1` (service name on oracle-swarm network)
+- **Example:** `http://localhost:8002/v1`
+
 ---
 
 ## Worker configuration
@@ -109,6 +163,7 @@ Every variable ORACLE reads, what it does, and what values are accepted.
 - **Optional.** Comma-separated list of what this worker can do.
 - **Default:** `extraction,embedding,parsing`
 - **Allowed:** `parsing`, `embedding`, `extraction`, `graph_writes`, `reporting`, `gpu_extraction`
+- **Deprecated:** `graph_enrichment` — only honored when `ORACLE_ENABLE_DEPRECATED_ENRICHMENT=1`. Relation extraction now runs inline during the extraction phase; a separate enrichment worker is no longer needed.
 - **Example:** `parsing,embedding,extraction,graph_writes,reporting`
 
 ### `ORACLE_NATS_URL`
@@ -169,11 +224,19 @@ OPENROUTER_API_KEY=sk-or-v1-xxxxxxxxxxxxxxxxxxxxxxxx
 
 # --- Worker config ---
 ORACLE_WORKER_ID=worker-1
-ORACLE_CAPABILITIES=parsing,embedding,extraction,graph_writes,reporting
+ORACLE_CAPABILITIES=parsing,embedding,extraction
 
 # --- Optional overrides ---
 # ORACLE_NATS_URL=nats://192.168.1.100:4222
+# ORACLE_RELEX_URL=http://localhost:8004
+# ORACLE_RELEX_ENTITY_THRESHOLD=0.3
+# ORACLE_RELEX_RELATION_THRESHOLD=0.5
+# ORACLE_COREF_URL=http://localhost:8003
 # OLLAMA_API_BASE=http://host.docker.internal:11434/v1
+
+# --- Deprecated (post-hoc enrichment, requires ORACLE_ENABLE_DEPRECATED_ENRICHMENT=1) ---
+# ORACLE_ENRICHMENT_BACKEND=relex
+# VLLM_URL=http://localhost:8002/v1
 ```
 
 ---
@@ -191,6 +254,8 @@ QDRANT_API_KEY=$(openssl rand -hex 16)
 OPENROUTER_API_KEY=sk-or-v1-YOUR_KEY_HERE
 ORACLE_WORKER_ID=worker-1
 ORACLE_CAPABILITIES=parsing,embedding,extraction
+ORACLE_RELEX_URL=http://localhost:8004
+ORACLE_COREF_URL=http://localhost:8003
 EOF
 }
 
@@ -199,4 +264,4 @@ generate_env > .env
 
 ---
 
-*Last updated: 2026-05-17*
+*Last updated: 2026-05-31*

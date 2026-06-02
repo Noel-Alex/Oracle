@@ -251,7 +251,7 @@ class ModelRoutingConfig:
 class WorkerConfig:
     role: str = "controller"
     worker_id: str = ""
-    capabilities: List[str] = field(default_factory=lambda: ["parsing", "_embedding", "extraction"])
+    capabilities: List[str] = field(default_factory=lambda: ["parsing", "embedding", "extraction"])
     max_concurrent_tasks: int = 4
     health_port: int = 8080
     heartbeat_interval: int = 30

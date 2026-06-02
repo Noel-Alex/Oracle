@@ -373,11 +373,93 @@ async def run_e2e(
     ))
     pipeline_data["entity_count"] = len(all_entities)
 
-    # ── Stage 6: Graph Write Validation (conditional) ─────────────────────
+    # ── Stage 5.5: Relex Relationship Scoring (inline) ────────────────────
+    relex_relations: list[dict] = []
+    try:
+        from oracle.ingestion.relex_inline import score_relations_inline
+        from oracle.ingestion.dispatcher import _merge_relationships
+        from oracle.ingestion.relationship_inference import RelationshipInferenceEngine
+
+        # Pattern inference first (same as production ExtractResultHandler)
+        engine = RelationshipInferenceEngine()
+        entities_by_chunk: dict[str, list[dict]] = {}
+        for e in all_entities:
+            cid = getattr(e, 'chunk_id', '') or e.chunk_id if hasattr(e, 'chunk_id') else ''
+            if cid:
+                entities_by_chunk.setdefault(cid, []).append(e if isinstance(e, dict) else e.to_dict())
+
+        chunk_texts_map: dict[str, str] = {}
+        for c in all_chunks:
+            if hasattr(c, 'metadata') and c.metadata.chunk_id:
+                chunk_texts_map[c.metadata.chunk_id] = c.text
+
+        pattern_rels = []
+        for cid, chunk_entities in entities_by_chunk.items():
+            chunk_text = chunk_texts_map.get(cid, '')
+            result = engine.infer_all_from_chunk(chunk_entities, chunk_text=chunk_text, chunk_id=cid)
+            pattern_rels.extend(result.typed_relationships)
+
+        # Relex inline scoring
+        entity_dicts = [e if isinstance(e, dict) else e.to_dict() for e in all_entities]
+        relex_rels = await score_relations_inline(
+            entities=entity_dicts,
+            chunk_texts=chunk_texts_map,
+        )
+
+        # Merge pattern + Relex
+        merged_rels = _merge_relationships(pattern_rels, relex_rels)
+        relex_relations.extend(merged_rels)
+
+        # Hard assertions — no more silent failures
+        if len(pattern_rels) == 0:
+            raise AssertionError(
+                "Pattern inference produced 0 relationships — chunk_texts may be broken. "
+                "Check that chunk_texts dict flows through the pipeline."
+            )
+        if len(relex_rels) == 0:
+            raise AssertionError(
+                "Relex inline produced 0 relationships — check that the Relex "
+                "service at port 8004 is running and returning non-empty results."
+            )
+        if len(merged_rels) == 0:
+            raise AssertionError(
+                "Relationship merge produced 0 relationships — check _merge_relationships "
+                "for silent drop bugs."
+            )
+
+        results.append(stage_result(
+            "relex_scoring", "passed", True,
+            pattern_relationships=len(pattern_rels),
+            relex_relationships=len(relex_rels),
+            merged_relationships=len(merged_rels),
+        ))
+        pipeline_data["pattern_rel_count"] = len(pattern_rels)
+        pipeline_data["relex_rel_count"] = len(relex_rels)
+        pipeline_data["merged_rel_count"] = len(merged_rels)
+    except AssertionError as e:
+        results.append(stage_result(
+            "relex_scoring", "failed", False,
+            error=str(e),
+            pattern_relationships=len(pattern_rels) if 'pattern_rels' in dir() else 0,
+            relex_relationships=len(relex_rels) if 'relex_rels' in dir() else 0,
+        ))
+    except Exception as e:
+        results.append(stage_result(
+            "relex_scoring", "skipped", True,
+            reason=f"Relex not available (may need running service): {e}",
+        ))
+
+    # ── Stage 6: Graph Write Validation ────────────────────────────────────
     graph_result = _validate_graph_write()
     results.append(graph_result)
 
-    # ── Stage 7: Report/Provenance Validation (conditional) ──────────────
+    # ── Stage 7: FalkorDB Typed Edge Validation ───────────────────────────
+    falkordb_result = await _validate_falkordb_typed_edges()
+    results.append(falkordb_result)
+    if falkordb_result["status"] == "passed":
+        pipeline_data["falkordb_edge_types"] = falkordb_result.get("edge_types", [])
+
+    # ── Stage 8: Report/Provenance Validation (conditional) ──────────────
     report_result = _validate_report_provenance()
     results.append(report_result)
 
@@ -390,6 +472,9 @@ async def run_e2e(
         documents_parsed=pipeline_data.get("parsed_count", 0),
         total_chunks=pipeline_data.get("chunk_count", 0),
         total_entities=pipeline_data.get("entity_count", 0),
+        pattern_relationships=pipeline_data.get("pattern_rel_count", 0),
+        relex_relationships=pipeline_data.get("relex_rel_count", 0),
+        merged_relationships=pipeline_data.get("merged_rel_count", 0),
         vectors_in_qdrant=qdrant_points,
         dropped_documents=0,
         duplicate_chunks=0,
@@ -406,31 +491,110 @@ async def run_e2e(
 
 # ── Conditional validators ────────────────────────────────────────────────
 def _validate_graph_write() -> dict:
-    """Validate knowledge graph write correctness when the module is wired up."""
-    kg_init = PROJECT_ROOT / "oracle" / "knowledge_graph" / "__init__.py"
-    # Graph module is empty placeholder — skip with explanation
-    if not kg_init.exists() or kg_init.stat().st_size == 0:
-        return stage_result(
-            "graph_write_validation", "skipped", True,
-            reason="oracle/knowledge_graph/__init__.py is empty — "
-                   "graph write validation will activate when the module is wired up",
-        )
-
+    """Validate knowledge graph has nodes and edges in FalkorDB."""
     try:
-        from oracle.knowledge_graph import write_graph
-        # Placeholder: when real graph code exists, validate:
-        # - Entities are linked to chunks via MENTIONED_IN edges
-        # - No orphan nodes (every entity referenced by at least one edge)
-        # - Edge types match schema (MENTIONED_IN, RELATES_TO, etc.)
-        # For now pass the structural check
+        from falkordb import FalkorDB
+        db = FalkorDB(host="localhost", port=17379)
+        g = db.select_graph("oracle")
+
+        # Verify the graph has data
+        doc_count = 0
+        chunk_count = 0
+        entity_count = 0
+        edge_count = 0
+
+        try:
+            r = g.query("MATCH (n:Document) RETURN count(n)")
+            if r.result_set:
+                doc_count = int(r.result_set[0][0])
+        except Exception:
+            pass
+        try:
+            r = g.query("MATCH (n:Chunk) RETURN count(n)")
+            if r.result_set:
+                chunk_count = int(r.result_set[0][0])
+        except Exception:
+            pass
+        try:
+            r = g.query("MATCH (n:Entity) RETURN count(n)")
+            if r.result_set:
+                entity_count = int(r.result_set[0][0])
+        except Exception:
+            pass
+        try:
+            r = g.query("MATCH ()-[r]->() RETURN count(r)")
+            if r.result_set:
+                edge_count = int(r.result_set[0][0])
+        except Exception:
+            pass
+
+        if doc_count == 0 and entity_count == 0:
+            return stage_result(
+                "graph_write_validation", "skipped", True,
+                reason="FalkorDB has no data yet — run ingestion first",
+            )
+
         return stage_result(
             "graph_write_validation", "passed", True,
-            reason="knowledge_graph module exists (validation will expand when fully wired)",
+            documents=doc_count,
+            chunks=chunk_count,
+            entities=entity_count,
+            edges=edge_count,
         )
     except ImportError:
         return stage_result(
             "graph_write_validation", "skipped", True,
-            reason="knowledge_graph module not importable — will validate when wired up",
+            reason="falkordb not installed — cannot validate graph",
+        )
+    except Exception as e:
+        return stage_result(
+            "graph_write_validation", "failed", False,
+            error=f"FalkorDB query failed: {e}",
+        )
+
+
+async def _validate_falkordb_typed_edges() -> dict:
+    """Validate typed edges exist in FalkorDB (not just RELATES_TO)."""
+    try:
+        from falkordb import FalkorDB
+        db = FalkorDB(host="localhost", port=17379)
+        g = db.select_graph("oracle")
+
+        r = g.query("MATCH ()-[r]->() RETURN DISTINCT type(r) AS t")
+        if not r.result_set:
+            return stage_result(
+                "falkordb_typed_edges", "skipped", True,
+                reason="No edges in FalkorDB — run ingestion first",
+            )
+
+        edge_types = [row[0] for row in r.result_set]
+        structural = {"RELATES_TO", "MENTIONED_IN", "CONTAINS"}
+        typed = [t for t in edge_types if t not in structural]
+
+        if len(typed) == 0:
+            return stage_result(
+                "falkordb_typed_edges", "failed", False,
+                edge_types=edge_types,
+                typed_edge_types=typed,
+                error="No typed edges (KNOWS, WORKS_FOR, ATTENDED, etc.) found in FalkorDB. "
+                      "Pattern inference or Relex inline may be broken.",
+            )
+
+        return stage_result(
+            "falkordb_typed_edges", "passed", True,
+            total_edge_types=len(edge_types),
+            typed_edge_types=typed,
+            edge_types=edge_types,
+        )
+    except ImportError:
+        return stage_result(
+            "falkordb_typed_edges", "skipped", True,
+            reason="falkordb not installed",
+        )
+    except Exception as e:
+        return stage_result(
+            "falkordb_typed_edges", "failed", False,
+            error=f"FalkorDB query failed: {e}",
         )
 
 

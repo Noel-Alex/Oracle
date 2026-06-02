@@ -61,8 +61,10 @@ services:
       - "--store_dir=/data/nats"
       - "--http_port=8222"
       - "--auth=${NATS_AUTH_TOKEN:-nats_auth_token}"
+      - "--config=/etc/nats/override.conf"
     volumes:
       - nats_data:/data
+      - ./docker/nats-override.conf:/etc/nats/override.conf:ro
     ports:
       - "127.0.0.1:4222:4222"   # Client connections
       - "127.0.0.1:8222:8222"   # HTTP monitoring
@@ -284,7 +286,14 @@ services:
       ORACLE_QDRANT_URL: "http://qdrant:6333"
       ORACLE_TEI_URL: "http://tei-emb:80"
       ORACLE_GLINER_URL: "http://gliner:8001"
-      ORACLE_CAPABILITIES: "${ORACLE_CAPABILITIES:-parsing,embedding,extraction}"
+      ORACLE_COREF_URL: "http://coref:8003"
+      PYTHONDONTWRITEBYTECODE: "1"
+      ORACLE_RELEX_URL: "${ORACLE_RELEX_URL:-http://relex:8004}"
+      ORACLE_WORKER_CAPABILITIES: "${ORACLE_WORKER_CAPABILITIES:-parsing,chunking,embedding,extraction,graph_writes}"
+      ORACLE_CAPABILITIES: "${ORACLE_CAPABILITIES:-parsing,chunking,embedding,extraction,graph_writes}"
+      VLLM_URL: "http://vllm:8002/v1"
+      ORACLE_COORDINATOR_URL: "${ORACLE_COORDINATOR_URL:-}"
+      # TAILSCALE_SOCKS5_PROXY: "socks5://tailscale:1055"  # Disabled — no SOCKS server running
       ORACLE_HEALTH_PORT: "8080"
       LITELLM_URL: "http://litellm:4000"
       GRAPH_DATABASE_BACKEND: "${GRAPH_DATABASE_BACKEND:-falkordb}"
@@ -298,6 +307,10 @@ services:
       POSTGRES_DSN: "postgresql://oracle:${POSTGRES_PASSWORD:-oracle_secret}@postgres:5432/oracle"
     ports:
       - "127.0.0.1:18080:8080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - /home/nol/Documents/hermes-projects/oracle:/home/nol/Documents/hermes-projects/oracle:ro  # Mount for file access at same path
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
@@ -320,15 +333,38 @@ services:
         condition: service_healthy
 
   # -----------------------------------------------------------------------
-  # Prometheus — Metrics collector and scraper
-  # Optional: only starts with --profile monitoring
-  # Gathers /metrics from all ORACLE workers and infrastructure services.
+  # Tailscale sidecar — puts worker traffic on the tailnet
+  # Uses an ephemeral auth key so the node auto-removes on disconnect.
+  # Exposes SOCKS5 proxy on port 1055 — worker routes coordinator traffic
+  # through this to reach Tailscale IPs (e.g. 100.99.119.108:8010).
+  # No privileged mode needed (TS_USERSPACE=true).
+  # -----------------------------------------------------------------------
+  tailscale:
+    image: tailscale/tailscale:latest
+    container_name: oracle-tailscale
+    environment:
+      TS_AUTHKEY: "${TAILSCALE_AUTH_KEY}"
+      TS_HOSTNAME: "oracle-worker"
+      TS_USERSPACE: "true"
+      TS_SOCKS5_SERVER: "0.0.0.0:1055"
+      TS_STATE_DIR: "/var/lib/tailscale"
+      TS_ACCEPT_DNS: "false"
+    volumes:
+      - tailscale_data:/var/lib/tailscale
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+
+  # -----------------------------------------------------------------------
+  # Prometheus — Metrics collector and scraper (always-on)
+  # Scrapes the command-center API which aggregates metrics from all workers.
   # -----------------------------------------------------------------------
   prometheus:
     image: prom/prometheus:latest
     container_name: oracle-prometheus
-    profiles:
-      - monitoring
+    # profiles removed - always-on
     volumes:
       - ./config/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus
@@ -352,15 +388,12 @@ services:
         condition: service_healthy
 
   # -----------------------------------------------------------------------
-  # Grafana — Dashboards for ORACLE metrics
-  # Optional: only starts with --profile monitoring
+  # Grafana — Dashboards for ORACLE metrics (always-on)
   # Pre-configured with Prometheus as data source.
   # -----------------------------------------------------------------------
   grafana:
     image: grafana/grafana-oss:latest
     container_name: oracle-grafana
-    profiles:
-      - monitoring
     environment:
       GF_SECURITY_ADMIN_USER: "${GRAFANA_ADMIN_USER:-admin}"
       GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:-admin}"
@@ -403,11 +436,12 @@ services:
               capabilities: [gpu]
     environment:
       GLINER_MODEL: ${GLINER_MODEL:-urchade/gliner_multi-v2.1}
+      GLINER_THRESHOLD: ${GLINER_THRESHOLD:-0.3}
+      GLINER_MAX_LEN: ${GLINER_MAX_LEN:-384}
       GLINER_HOST: 0.0.0.0
       GLINER_PORT: 8001
       NVIDIA_VISIBLE_DEVICES: all
       HF_HOME: /cache
-      PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True"
     volumes:
       - gliner_cache:/cache
       - gliner_data:/data
@@ -421,6 +455,125 @@ services:
       timeout: 10s
       retries: 5
       start_period: 120s
+
+  # -----------------------------------------------------------------------
+  # fastcoref — GPU-accelerated coreference resolution
+  # Resolves pronouns and entity references before entity extraction.
+  # Uses F-COREF (~500MB VRAM) via torch.inference_mode() on port 8003.
+  # Only starts with --profile gpu.
+  # -----------------------------------------------------------------------
+  coref:
+    build:
+      context: ./docker/coref
+      dockerfile: Dockerfile
+    image: oracle-coref:latest
+    container_name: oracle-coref
+    profiles:
+      - gpu
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    environment:
+      COREF_MODEL: ${COREF_MODEL:-biu-nlp/f-coref}
+      COREF_HOST: 0.0.0.0
+      COREF_PORT: 8003
+      COREF_BATCH_SIZE: ${COREF_BATCH_SIZE:-32}
+      HF_HOME: /cache
+      NVIDIA_VISIBLE_DEVICES: all
+    volumes:
+      - coref_cache:/cache
+      - ./docker/coref/server.py:/app/server.py
+    ports:
+      - "127.0.0.1:8003:8003"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8003/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 180s
+
+  # -----------------------------------------------------------------------
+  # GLiNER-Relex — Joint NER+RE relation scoring
+  # Single forward pass for entity relation classification on port 8004.
+  # Only starts with --profile gpu. ~3GB VRAM at fp16.
+  # -----------------------------------------------------------------------
+  relex:
+    build:
+      context: ./docker/relex
+      dockerfile: Dockerfile
+    image: oracle-relex:latest
+    container_name: oracle-relex
+    profiles:
+      - gpu
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    environment:
+      RELEX_MODEL: ${RELEX_MODEL:-knowledgator/gliner-relex-large-v1.0}
+      RELEX_HOST: 0.0.0.0
+      RELEX_PORT: 8004
+      RELEX_BATCH_SIZE: ${RELEX_BATCH_SIZE:-32}
+      HF_HOME: /cache
+      NVIDIA_VISIBLE_DEVICES: all
+    volumes:
+      - relex_cache:/cache
+      - ./docker/relex/server.py:/app/server.py
+    ports:
+      - "127.0.0.1:8004:8004"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8004/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 180s
+
+  # -----------------------------------------------------------------------
+  # vLLM — GPU-accelerated LLM inference for graph enrichment
+  # DEPRECATED: Replaced by GLiNER-Relex (port 8004) for relation scoring.
+  # Kept for experimental/optional use. Hosts MiniCPM5-1B on port 8002.
+  # Only starts with --profile gpu.
+  # -----------------------------------------------------------------------
+  vllm:
+    build:
+      context: ./docker/vllm
+      dockerfile: Dockerfile
+    image: oracle-vllm:latest
+    container_name: oracle-vllm
+    profiles:
+      - gpu
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    environment:
+      HF_HOME: /cache
+      NVIDIA_VISIBLE_DEVICES: all
+      VLLM_HOST: 0.0.0.0
+      VLLM_PORT: 8002
+    volumes:
+      - vllm_cache:/cache
+    ports:
+      - "127.0.0.1:8002:8002"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8002/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 180s
 
 networks:
   default:
@@ -436,4 +589,11 @@ volumes:
   qdrant_storage:
   tei_data:
   gliner_cache:
+  coref_cache:
+  relex_cache:
+  vllm_cache:
+  tailscale_data:
   gliner_data:
+  grafana_data:
+  prometheus_data:
+

@@ -551,8 +551,55 @@ async def run_e2e() -> E2EReportBuilder:
     except Exception as e:
         report.add(TestResult("entity_extraction", Status.FAILED, error=str(e)))
 
+    # ── 11b. Relex inline relationship scoring ─────────────────────────
+    print("[11b/13] Relex inline relationship scoring...")
+    try:
+        from oracle.ingestion.relex_inline import (
+            score_relations_inline, _normalize, _map_edge_type,
+            RELATION_LABEL_MAP, FALLBACK_EDGE_TYPE,
+        )
+        from oracle.ingestion.dispatcher import _merge_relationships
+
+        # Offline checks (no Relex service needed)
+        assert _normalize("Test Name.") == "test name"
+        assert _map_edge_type("works for") == "WORKS_FOR"
+        assert _map_edge_type("unknown_rel") == FALLBACK_EDGE_TYPE
+        assert len(RELATION_LABEL_MAP) >= 30
+
+        # Merger checks
+        pattern = [{"source_entity_id": "a", "target_entity_id": "b",
+                     "relationship_type": "KNOWS", "confidence": 0.9, "method": "pattern"}]
+        merged = _merge_relationships(pattern, [])
+        assert len(merged) == 1
+        assert merged[0]["relationship_type"] == "KNOWS"
+
+        # Attempt live Relex scoring if entities available from extraction step
+        relex_relations_count = 0
+        if all_entities and len(all_entities) >= 2:
+            try:
+                relex_rels = await score_relations_inline(
+                    entities=[e if isinstance(e, dict) else e.to_dict() for e in all_entities[:20]],
+                    chunk_texts={"chunk_1": sample_texts[0][0]},
+                )
+                relex_relations_count = len(relex_rels)
+            except Exception:
+                pass  # Relex service may not be running
+
+        report.add(TestResult(
+            "relex_inline_scoring",
+            Status.PASSED,
+            details={
+                "label_map_size": len(RELATION_LABEL_MAP),
+                "edge_types": len(set(RELATION_LABEL_MAP.values())),
+                "merger_valid": True,
+                "live_relex_relations": relex_relations_count,
+            }
+        ))
+    except Exception as e:
+        report.add(TestResult("relex_inline_scoring", Status.FAILED, error=str(e)))
+
     # ── 12. Embedding + vector store ────────────────────────────────────
-    print("[12/12] Embedding + vector store...")
+    print("[12/13] Embedding + vector store...")
     try:
         from oracle.ingestion.embedding import AsyncEmbeddingPool  # type: ignore[import-not-found]
         emb_start = time.perf_counter()

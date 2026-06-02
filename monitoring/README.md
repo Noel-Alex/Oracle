@@ -17,19 +17,16 @@
 ## Quick Start
 
 ```bash
-cd /home/nol/Documents/hermes-projects/oracle
+cd /path/to/oracle
 
-# Start monitoring on its own (requires main ORACLE stack running)
+# Start the core ORACLE stack first
+docker compose up -d
+
+# Then start monitoring
 docker compose -f monitoring/docker-compose.monitoring.yml up -d
 
-# Start with GPU exporters
+# With GPU exporters
 docker compose -f monitoring/docker-compose.monitoring.yml --profile gpu up -d
-
-# Combined one-liner
-./scripts/start-with-monitoring.sh
-
-# With GPU
-./scripts/start-with-monitoring.sh --gpu
 ```
 
 ## Access
@@ -74,3 +71,13 @@ Additional dashboards can be imported by placing JSON files in `monitoring/grafa
 | `promtail/promtail-config.yml` | Docker log collection config |
 | `grafana/provisioning/` | Auto-provisioned datasources + dashboards |
 | `alertmanager/alertmanager.yml` | Alert routing rules |
+
+## Verified Notes
+
+- The monitoring stack runs as a separate compose file.
+- The verified bring-up order is:
+  1. `docker compose up -d`
+  2. `docker compose -f monitoring/docker-compose.monitoring.yml up -d`
+- The combined helper script `scripts/start-with-monitoring.sh` exists, but the commands above are the verified baseline.
+
+*Last updated: 2026-05-29*

@@ -17,6 +17,7 @@ Key Features:
 
 import asyncio
 import os
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -212,6 +213,7 @@ class EmbeddingWorker:
         self._tei_available = self._check_tei()
         self._qdrant_available = self._check_qdrant()
         self._qdrant_client = None
+        self._qdrant_lock = threading.Lock()
 
         # Statistics
         self._stats = EmbeddingStats()
@@ -219,6 +221,9 @@ class EmbeddingWorker:
 
         # Rate limiting
         self._last_embedding_time = 0.0
+
+        # Persistent HTTP client for TEI connection reuse
+        self._http_client: httpx.AsyncClient | None = None
 
         logger.info(
             "embedding_worker_initialized",
@@ -256,6 +261,26 @@ class EmbeddingWorker:
         """Cancel the ongoing embedding operation."""
         logger.info("embedding_worker_cancelled")
         self._cancelled = True
+
+    async def _get_client(self) -> httpx.AsyncClient:
+        """Get or create a persistent HTTP client for TEI connection reuse."""
+        if self._http_client is None or self._http_client.is_closed:
+            self._http_client = httpx.AsyncClient(
+                timeout=httpx.Timeout(
+                    connect=self.timeout_seconds,
+                    read=self.timeout_seconds,
+                    write=self.timeout_seconds,
+                    pool=self.timeout_seconds,
+                ),
+                limits=httpx.Limits(max_connections=16, max_keepalive_connections=8),
+            )
+        return self._http_client
+
+    async def close(self) -> None:
+        """Close the persistent HTTP client."""
+        if self._http_client and not self._http_client.is_closed:
+            await self._http_client.aclose()
+            self._http_client = None
 
     def get_stats(self) -> EmbeddingStats:
         """Get embedding statistics."""
@@ -315,50 +340,50 @@ class EmbeddingWorker:
 
         for attempt in range(max_attempts):
             try:
-                async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-                    response = await client.post(
-                        f"{self.tei_url}/embeddings",
-                        json={
-                            "input": texts,
-                            "model": self.model_name,
-                        },
+                client = await self._get_client()
+                response = await client.post(
+                    f"{self.tei_url}/embeddings",
+                    json={
+                        "input": texts,
+                        "model": self.model_name,
+                    },
+                )
+
+                if response.status_code == 429 or response.status_code >= 500:
+                    if attempt == max_attempts - 1:
+                        response.raise_for_status()
+
+                    delay = base_delay * (2 ** attempt) + random.uniform(0.1, 0.5)
+                    logger.warning(
+                        "tei_api_error_retrying",
+                        status_code=response.status_code,
+                        attempt=attempt + 1,
+                        next_retry_delay_seconds=delay,
                     )
+                    await asyncio.sleep(delay)
+                    continue
 
-                    if response.status_code == 429 or response.status_code >= 500:
-                        if attempt == max_attempts - 1:
-                            response.raise_for_status()
+                response.raise_for_status()
 
-                        delay = base_delay * (2 ** attempt) + random.uniform(0.1, 0.5)
-                        logger.warning(
-                            "tei_api_error_retrying",
-                            status_code=response.status_code,
-                            attempt=attempt + 1,
-                            next_retry_delay_seconds=delay,
-                        )
-                        await asyncio.sleep(delay)
-                        continue
+                # Extract embeddings
+                data = response.json()
+                raw_embeddings = [item["embedding"] for item in data["data"]]
 
-                    response.raise_for_status()
-
-                    # Extract embeddings
-                    data = response.json()
-                    raw_embeddings = [item["embedding"] for item in data["data"]]
-
-                    # Apply truncation (Matryoshka model) and re-normalization
-                    dim = self.embedding_dim
-                    processed = []
-                    for emb in raw_embeddings:
-                        if len(emb) > dim:
-                            truncated = emb[:dim]
-                            # Renormalize to unit length for correct cosine similarity
-                            norm = sum(x**2 for x in truncated) ** 0.5
-                            if norm > 0:
-                                processed.append([x / norm for x in truncated])
-                            else:
-                                processed.append(truncated)
+                # Apply truncation (Matryoshka model) and re-normalization
+                dim = self.embedding_dim
+                processed = []
+                for emb in raw_embeddings:
+                    if len(emb) > dim:
+                        truncated = emb[:dim]
+                        # Renormalize to unit length for correct cosine similarity
+                        norm = sum(x**2 for x in truncated) ** 0.5
+                        if norm > 0:
+                            processed.append([x / norm for x in truncated])
                         else:
-                            processed.append(emb)
-                    return processed
+                            processed.append(truncated)
+                    else:
+                        processed.append(emb)
+                return processed
             except (httpx.HTTPStatusError, httpx.RequestError) as e:
                 if attempt == max_attempts - 1:
                     raise
@@ -431,34 +456,39 @@ class EmbeddingWorker:
 
     def _get_qdrant_client(self):
         if self._qdrant_client is None:
-            from qdrant_client import QdrantClient
-            from urllib.parse import urlparse
-            import os
+            with self._qdrant_lock:
+                # Double-checked locking — another thread may have created
+                # the client while we waited for the lock.
+                if self._qdrant_client is not None:
+                    return self._qdrant_client
+                from qdrant_client import QdrantClient
+                from urllib.parse import urlparse
+                import os
 
-            url = self.qdrant_url
-            api_key = os.getenv("QDRANT_API_KEY", None)
+                url = self.qdrant_url
+                api_key = os.getenv("QDRANT_API_KEY", None)
 
-            parsed = urlparse(url)
-            host = parsed.hostname or "localhost"
+                parsed = urlparse(url)
+                host = parsed.hostname or "localhost"
 
-            grpc_port = 6334
-            if parsed.port:
-                if parsed.port == 6333:
-                    grpc_port = 6334
-                elif parsed.port == 16333:
-                    grpc_port = 16334
-                else:
-                    grpc_port = parsed.port + 1
+                grpc_port = 6334
+                if parsed.port:
+                    if parsed.port == 6333:
+                        grpc_port = 6334
+                    elif parsed.port == 16333:
+                        grpc_port = 16334
+                    else:
+                        grpc_port = parsed.port + 1
 
-            self._qdrant_client = QdrantClient(
-                host=host,
-                grpc_port=grpc_port,
-                prefer_grpc=True,
-                api_key=api_key if api_key else None,
-                timeout=self.timeout_seconds,
-                https=False,
-            )
-            logger.info("embedding_qdrant_client_initialized_grpc", host=host, grpc_port=grpc_port)
+                self._qdrant_client = QdrantClient(
+                    host=host,
+                    grpc_port=grpc_port,
+                    prefer_grpc=True,
+                    api_key=api_key if api_key else None,
+                    timeout=self.timeout_seconds,
+                    https=False,
+                )
+                logger.info("embedding_qdrant_client_initialized_grpc", host=host, grpc_port=grpc_port)
         return self._qdrant_client
 
     async def _write_batch_to_qdrant(
@@ -489,19 +519,27 @@ class EmbeddingWorker:
 
         for attempt in range(max_retries):
             try:
-                # Use official SDK with gRPC and connection reuse
+                # Use official SDK with gRPC and connection reuse.
+                # client.upsert() is a synchronous gRPC call — offload to a
+                # thread pool so we don't block the asyncio event loop while
+                # multiple concurrent batches are writing to Qdrant.
                 client = self._get_qdrant_client()
-                client.upsert(
-                    collection_name=self.qdrant_collection,
-                    points=[
-                        PointStruct(
-                            id=point["id"],
-                            vector=point["vector"],
-                            payload=point.get("payload", {})
-                        )
-                        for point in points
-                    ],
-                    wait=True,
+                point_structs = [
+                    PointStruct(
+                        id=point["id"],
+                        vector=point["vector"],
+                        payload=point.get("payload", {})
+                    )
+                    for point in points
+                ]
+                loop = asyncio.get_running_loop()
+                await loop.run_in_executor(
+                    None,
+                    lambda: client.upsert(
+                        collection_name=self.qdrant_collection,
+                        points=point_structs,
+                        wait=True,
+                    ),
                 )
 
                 logger.debug(

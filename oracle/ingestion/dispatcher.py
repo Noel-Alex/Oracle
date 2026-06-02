@@ -37,6 +37,7 @@ from oracle.ingestion.nats_protocol import (
     TaskResultMessage,
     TaskAction,
     STREAM_INGESTION,
+    STREAM_CHUNKING,
     STREAM_EXTRACTION,
     STREAM_EMBEDDING,
     STREAM_GRAPH_WRITES,
@@ -44,11 +45,13 @@ from oracle.ingestion.nats_protocol import (
     STREAM_EXTRACTION_RESULTS,
     load_nats_config,
 )
+from nats.js.api import DeliverPolicy
 from oracle.ingestion.ledger import IngestionLedger, LedgerEntry, StageStatus
 from oracle.ingestion.file_discovery import (
     FileDiscoveryWorker,
     FileFilter,
     DiscoveredFile,
+    DocumentType,
 )
 
 logger = logging.getLogger(__name__)
@@ -64,7 +67,7 @@ STAGE_QDRANT = "qdrant"
 STAGE_GRAPH = "graph"
 
 CAPABILITY_PARSE = "ingestion.parse"
-CAPABILITY_CHUNK = "ingestion.chunk"
+CAPABILITY_CHUNK = "chunking"
 CAPABILITY_EXTRACT = "extraction"
 CAPABILITY_EMBED = "embedding"
 CAPABILITY_QDRANT = "embedding"
@@ -88,6 +91,101 @@ def _file_hash(path: Path, chunk_size: int = 8192) -> str:
                 break
             h.update(chunk)
     return h.hexdigest()
+
+
+def _merge_relationships(
+    pattern_rels: List[Dict[str, Any]],
+    relex_rels: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Merge pattern-inferred and Relex-scored relationships with deduplication.
+
+    Strategy:
+    - Key each relationship by (source_entity_id, target_entity_id, relationship_type)
+    - Pattern relationships take priority when confidence >= 0.7 (high-precision word rules)
+    - Relex relationships win when pattern confidence < 0.5 (generic :RELATES_TO fallbacks)
+    - In the ambiguous range (0.5-0.7), prefer higher confidence
+    - Both sources are kept when they score *different* relationship types for same pair
+
+    Returns merged list suitable for _merge_typed_relations().
+    """
+    if not pattern_rels and not relex_rels:
+        return []
+
+    if not relex_rels:
+        return pattern_rels
+
+    if not pattern_rels:
+        return relex_rels
+
+    # Build indexes keyed by: (source, target) for cross-type lookup
+    # and (source, target, type) for same-type dedup
+    pair_index: Dict[tuple, Dict[str, Any]] = {}        # (source, target) → best pattern entry
+    type_index: Dict[tuple, Dict[str, Any]] = {}         # (source, target, type) → entry
+
+    for r in pattern_rels:
+        pair_key = (r.get("source_entity_id", ""), r.get("target_entity_id", ""))
+        type_key = (
+            pair_key[0],
+            pair_key[1],
+            r.get("relationship_type", "RELATED_TO"),
+        )
+        type_index[type_key] = r
+        # Track best (highest-confidence) pattern entry per entity pair
+        if pair_key not in pair_index or r.get("confidence", 0) > pair_index[pair_key].get("confidence", 0):
+            pair_index[pair_key] = r
+
+    merged: List[Dict[str, Any]] = list(pattern_rels)
+    covered_type_keys = set(type_index.keys())
+
+    for r in relex_rels:
+        pair_key = (r.get("source_entity_id", ""), r.get("target_entity_id", ""))
+        type_key = (
+            pair_key[0],
+            pair_key[1],
+            r.get("relationship_type", "RELATED_TO"),
+        )
+
+        if type_key in covered_type_keys:
+            # Same relation type scored by both. Resolve by confidence.
+            pattern_conf = type_index[type_key].get("confidence", 0)
+            relex_conf = r.get("confidence", 0)
+
+            if pattern_conf < 0.5 and relex_conf > pattern_conf:
+                merged = [m for m in merged if (
+                    m.get("source_entity_id") != r.get("source_entity_id") or
+                    m.get("target_entity_id") != r.get("target_entity_id") or
+                    m.get("relationship_type") != r.get("relationship_type")
+                )]
+                merged.append(r)
+                covered_type_keys.add(type_key)
+        elif pair_key in pair_index:
+            # Same entity pair, DIFFERENT relation type.
+            # If pattern only has generic RELATES_TO at low confidence,
+            # Relex's specific type supersedes it.
+            pattern_best = pair_index[pair_key]
+            pattern_conf = pattern_best.get("confidence", 0)
+            pattern_type = pattern_best.get("relationship_type", "RELATED_TO")
+            relex_type = r.get("relationship_type", "RELATED_TO")
+
+            if pattern_conf < 0.5 and pattern_type == "RELATED_TO" and relex_type != "RELATED_TO":
+                # Replace generic low-conf pattern edge with specific Relex type
+                merged = [m for m in merged if not (
+                    m.get("source_entity_id") == pair_key[0] and
+                    m.get("target_entity_id") == pair_key[1] and
+                    m.get("relationship_type") == "RELATED_TO"
+                )]
+                merged.append(r)
+                covered_type_keys.add(type_key)
+            else:
+                # Both kept — different types both valid
+                merged.append(r)
+                covered_type_keys.add(type_key)
+        else:
+            # Relex found a new entity pair or relation type pattern didn't have
+            merged.append(r)
+            covered_type_keys.add(type_key)
+
+    return merged
 
 
 @dataclass
@@ -138,6 +236,7 @@ class FileDiscoveryDispatcher:
         max_depth: int = 10,
         max_files: int = 100_000,
         worker_id: Optional[str] = None,
+        file_list: Optional[List[Path]] = None,
     ):
         self.corpus_path = corpus_path
         self.ledger = ledger
@@ -147,6 +246,7 @@ class FileDiscoveryDispatcher:
         self.max_depth = max_depth
         self.max_files = max_files
         self.worker_id = worker_id or f"dispatcher-{os.getpid()}"
+        self._file_list = file_list
         self._cancelled = False
 
         # Stats
@@ -163,14 +263,33 @@ class FileDiscoveryDispatcher:
         logger.info("dispatch_start corpus=%s investigation=%s",
                      self.corpus_path, self.investigation_id)
 
-        discovery = FileDiscoveryWorker(
-            corpus_path=self.corpus_path,
-            file_filter=self.file_filter,
-            max_depth=self.max_depth,
-            max_files=self.max_files,
-        )
+        if self._file_list is not None:
+            # Build DiscoveredFile objects from the provided path list
+            discovered_files: List[DiscoveredFile] = []
+            import stat
+            for fp in self._file_list:
+                try:
+                    st = fp.stat()
+                    discovered_files.append(DiscoveredFile(
+                        path=fp.resolve(),
+                        file_type=DocumentType.PDF,
+                        size=st.st_size,
+                        modified_time=st.st_mtime,
+                        created_time=st.st_ctime,
+                        is_symlink=fp.is_symlink(),
+                        permissions=st.st_mode,
+                    ))
+                except OSError as exc:
+                    logger.warning("file_list_stat_error path=%s error=%s", fp, exc)
+        else:
+            discovery = FileDiscoveryWorker(
+                corpus_path=self.corpus_path,
+                file_filter=self.file_filter,
+                max_depth=self.max_depth,
+                max_files=self.max_files,
+            )
+            discovered_files = await discovery.discover_files()
 
-        discovered_files = await discovery.discover_files()
         self._discovered = len(discovered_files)
 
         for df in discovered_files:
@@ -240,6 +359,7 @@ class FileDiscoveryDispatcher:
                 "pipeline_context": ctx.to_dict(),
             },
             metadata={
+                "source_stage": STAGE_PARSE,
                 "file_hash": fhash,
                 "file_size": df.size,
                 "ledger_id": entry.id,
@@ -391,7 +511,7 @@ class ParseResultHandler(PipelineStageHandler):
                 "pipeline_context": pipeline_ctx,
             },
             metadata={
-                "source_stage": STAGE_PARSE,
+                "source_stage": STAGE_CHUNK,
                 "content_length": len(content),
             },
         )
@@ -448,6 +568,7 @@ class ChunkResultHandler(PipelineStageHandler):
         chunk_texts = []
         chunk_ids = []
         chunk_metadata = []
+        chunk_texts_dict = {}  # chunk_id → text mapping for relationship inference
         for c in chunks:
             text = c.get("text", "")
             cid = c.get("chunk_id", f"chunk-{_new_id()}")
@@ -456,9 +577,30 @@ class ChunkResultHandler(PipelineStageHandler):
                 chunk_texts.append(text)
                 chunk_ids.append(cid)
                 chunk_metadata.append(meta)
+                chunk_texts_dict[cid] = text
 
         if not chunk_texts:
             return tasks
+
+        # Publish extraction task alongside embedding (independent stages)
+        extract_task = TaskCommandMessage(
+            correlation_id=f"{correlation_id}-extract",
+            investigation_id=investigation_id,
+            action=TaskAction.CREATE,
+            capability=CAPABILITY_EXTRACT,
+            payload={
+                "file_path": file_path,
+                "texts": chunk_texts,
+                "chunk_ids": chunk_ids,
+                "chunk_texts": chunk_texts_dict,
+                "pipeline_context": pipeline_ctx,
+            },
+            metadata={
+                "source_stage": STAGE_EXTRACT,
+                "text_count": len(chunk_texts),
+            },
+        )
+        tasks.append(extract_task)
 
         # Publish embedding task (independent stage) — also passes chunk texts
         embed_task = TaskCommandMessage(
@@ -474,7 +616,7 @@ class ChunkResultHandler(PipelineStageHandler):
                 "pipeline_context": pipeline_ctx,
             },
             metadata={
-                "source_stage": STAGE_CHUNK,
+                "source_stage": STAGE_EMBED,
                 "text_count": len(chunk_texts),
             },
         )
@@ -548,26 +690,9 @@ class EmbedResultHandler(PipelineStageHandler):
             },
         )
 
-        # Publish extraction task
-        texts = payload.get("texts", [])
-        chunk_ids = payload.get("chunk_ids", [])
-        extract_task = TaskCommandMessage(
-            correlation_id=correlation_id.replace("-embed", ""),
-            investigation_id=investigation_id,
-            action=TaskAction.CREATE,
-            capability=CAPABILITY_EXTRACT,
-            payload={
-                "file_path": file_path,
-                "texts": texts,
-                "chunk_ids": chunk_ids,
-                "pipeline_context": pipeline_ctx,
-            },
-            metadata={
-                "source_stage": STAGE_EMBED,
-                "text_count": len(texts),
-            },
-        )
-        tasks.append(extract_task)
+        # Extraction task now published by ChunkResultHandler directly
+        # (alongside the embed task). Embed result does not carry texts,
+        # so publishing from here would result in empty extraction.
 
         await self._update_ledger(
             file_path=file_path,
@@ -605,6 +730,10 @@ class ExtractResultHandler(PipelineStageHandler):
 
         payload = result.result
         file_path = payload.get("file_path", "")
+        entities = payload.get("entities", [])
+        import sys
+        print(f"DIAG-EXTRACT: file={file_path} entities={len(entities)} status={result.status}", file=sys.stderr, flush=True)
+
         pipeline_ctx = payload.get("pipeline_context", {})
         correlation_id = result.correlation_id
         investigation_id = result.investigation_id
@@ -622,36 +751,223 @@ class ExtractResultHandler(PipelineStageHandler):
         # Publish graph write event with extracted entities and chunk IDs.
         entities = payload.get("entities", [])
         chunk_ids = payload.get("chunk_ids", [])
+        merged_relationships: List[Dict[str, Any]] = []
 
-        graph_task = TaskCommandMessage(
-            correlation_id=f"{correlation_id}-graph",
-            investigation_id=investigation_id,
-            action=TaskAction.CREATE,
-            capability=CAPABILITY_GRAPH,
-            payload={
-                "file_path": file_path,
-                "chunk_ids": chunk_ids,
-                "entities": entities,
-                "pipeline_context": pipeline_ctx,
-            },
-            metadata={
-                "source_stage": STAGE_EXTRACT,
-                "entity_count": len(entities),
-                "chunk_count": len(chunk_ids),
-            },
-        )
+        # --- Entity classification & relationship inference ---
+        # Enrich raw GLiNER entities with typed graph labels and properties
+        # before they hit the graph writer, so MERGE creates multi-label nodes.
+        if entities:
+            try:
+                from oracle.ingestion.entity_classifier import enrich_entities_for_graph
+                chunk_texts = payload.get("chunk_texts", {})
+                entities = enrich_entities_for_graph(entities, chunk_texts=chunk_texts)
+                logger.debug(
+                    "entities_classified count=%d file=%s",
+                    len(entities), file_path,
+                )
+            except Exception as exc:
+                logger.warning("entity_classification_skipped error=%s", exc)
+
+            # Run pattern-based relationship inference on co-occurring entities
+            all_inferred: List[Dict[str, Any]] = []
+            try:
+                from oracle.ingestion.relationship_inference import RelationshipInferenceEngine
+                engine = RelationshipInferenceEngine()
+
+                # Group entities by chunk_id for per-chunk inference
+                entities_by_chunk: Dict[str, List[dict]] = {}
+                for e in entities:
+                    cid = e.get("chunk_id", "")
+                    if cid:
+                        entities_by_chunk.setdefault(cid, []).append(e)
+
+                chunk_texts = payload.get("chunk_texts", {})
+                for cid, chunk_entities in entities_by_chunk.items():
+                    chunk_text = chunk_texts.get(cid, "") if isinstance(chunk_texts, dict) else ""
+                    result = engine.infer_all_from_chunk(
+                        chunk_entities, chunk_text=chunk_text, chunk_id=cid,
+                    )
+                    all_inferred.extend(result.typed_relationships)
+
+                import sys
+                print(f"DIAG: file={file_path} all_inferred={len(all_inferred)}", file=sys.stderr, flush=True)
+
+                # Map pattern inference entity names → entity IDs for FalkorDB matching.
+                # Pattern inference produces source_entity_name / target_entity_name,
+                # but _merge_typed_relations matches on source_entity_id / target_entity_id.
+                if all_inferred:
+                    import sys
+                    print(f"DIAG-MAP: file={file_path} entering name->id mapping all_inferred={len(all_inferred)}", file=sys.stderr, flush=True)
+                    # Build lookup: (name, chunk_id) → entity_id  (primary, chunk-scoped)
+                    # and           name           → entity_id  (fallback, cross-chunk)
+                    # Generate entity_ids using the same deterministic hash as write_graph()
+                    from oracle.knowledge_graph import _entity_id as _kg_entity_id
+
+                    _name_cid_to_id: Dict[tuple, str] = {}
+                    _name_to_id: Dict[str, str] = {}
+                    for e in entities:
+                        # Match _resolve_name() precedence: name > canonical_name > text
+                        name = e.get("name") or e.get("canonical_name") or e.get("text", "")
+                        cid = e.get("chunk_id", "")
+                        # Must match write_graph() field precedence: type > entity_type > "Unknown"
+                        etype = e.get("type", e.get("entity_type", "Unknown"))
+                        if name and cid:
+                            eid = _kg_entity_id(name, etype, cid)
+                            _name_cid_to_id[(name, cid)] = eid
+                            _name_to_id.setdefault(name, eid)
+
+                    _mapped: List[Dict[str, Any]] = []
+                    for rel in all_inferred:
+                        src_name = rel.pop("source_entity_name", "")
+                        tgt_name = rel.pop("target_entity_name", "")
+                        src_cid = rel.pop("source_entity_chunk_id", "") or rel.get("evidence_chunk_id", "")
+                        tgt_cid = rel.pop("target_entity_chunk_id", "") or rel.get("evidence_chunk_id", "")
+
+                        # Try (name, chunk_id) first (precise), then name-only (fallback)
+                        src_id = _name_cid_to_id.get((src_name, src_cid)) or _name_to_id.get(src_name, "")
+                        tgt_id = _name_cid_to_id.get((tgt_name, tgt_cid)) or _name_to_id.get(tgt_name, "")
+
+                        if src_id and tgt_id:
+                            rel["source_entity_id"] = src_id
+                            rel["target_entity_id"] = tgt_id
+                            _mapped.append(rel)
+
+                    all_inferred = _mapped
+
+                    logger.debug(
+                        "relationships_inferred count=%d file=%s mapped=%d",
+                        len(all_inferred), file_path, len(_mapped),
+                    )
+            except Exception as exc:
+                logger.warning("relationship_inference_skipped error=%s", exc)
+
+            # ── Relex inline relation scoring (encoder-based joint NER+RE) ──
+            relex_relationships: List[Dict[str, Any]] = []
+            try:
+                from oracle.ingestion.relex_inline import score_relations_inline
+                chunk_texts_for_relex = payload.get("chunk_texts", {})
+                relex_relationships = await score_relations_inline(
+                    entities=entities,
+                    chunk_texts=chunk_texts_for_relex if isinstance(chunk_texts_for_relex, dict) else {},
+                )
+                if relex_relationships:
+                    logger.debug(
+                        "relex_inline_scored count=%d file=%s",
+                        len(relex_relationships), file_path,
+                    )
+            except Exception as exc:
+                logger.warning("relex_inline_skipped error=%s", exc)
+
+            # Merge pattern + Relex relationships with deduplication
+            try:
+                merged_relationships = _merge_relationships(all_inferred, relex_relationships)
+            except Exception as exc:
+                logger.error("merge_relationships_failed file=%s err=%s — using pattern-only", file_path, exc)
+                merged_relationships = all_inferred
+            if merged_relationships:
+                logger.info(
+                    "relationships_merged total=%d pattern=%d relex=%d file=%s",
+                    len(merged_relationships), len(all_inferred),
+                    len(relex_relationships), file_path,
+                )
+
+        # ── Batch graph tasks by chunk groups to stay under NATS max_msg_size ──
+        # Entity dicts can be large after enrichment (500+ bytes each), and
+        # relationship inference produces thousands of typed edges per document.
+        # Batching by chunk_id keeps each NATS message under ~1MB.
+        graph_tasks: List[TaskCommandMessage] = []
+        MAX_CHUNKS_PER_BATCH = 20
+
+        # Group entities by chunk_id
+        entities_by_cid: Dict[str, List[dict]] = {}
+        for e in entities:
+            cid = e.get("chunk_id", "") or "__no_chunk__"
+            entities_by_cid.setdefault(cid, []).append(e)
+
+        # Group relationships by chunk_id (evidence_chunk_id from pattern
+        # inference, source_chunk from Relex inline scoring)
+        rels_by_cid: Dict[str, List[dict]] = {}
+        for rel in merged_relationships:
+            cid = (
+                rel.get("evidence_chunk_id", "")
+                or rel.get("source_chunk", "")
+                or rel.get("chunk_id", "")
+                or "__no_chunk__"
+            )
+            rels_by_cid.setdefault(cid, []).append(rel)
+
+        # Build batches
+        cids = list(entities_by_cid.keys())
+        for batch_idx in range(0, len(cids), MAX_CHUNKS_PER_BATCH):
+            batch_cids = cids[batch_idx:batch_idx + MAX_CHUNKS_PER_BATCH]
+            batch_entities: List[dict] = []
+            batch_rels: List[dict] = []
+            for cid in batch_cids:
+                batch_entities.extend(entities_by_cid.get(cid, []))
+                batch_rels.extend(rels_by_cid.get(cid, []))
+
+            batch_num = (batch_idx // MAX_CHUNKS_PER_BATCH) + 1
+            total_batches = max(1, (len(cids) + MAX_CHUNKS_PER_BATCH - 1) // MAX_CHUNKS_PER_BATCH)
+
+            # Build chunk dicts for graph writer (need chunk_id + text)
+            chunk_texts = payload.get("chunk_texts", {})
+            if isinstance(chunk_texts, dict):
+                batch_chunks = [
+                    {"chunk_id": cid, "text": chunk_texts.get(cid, ""), "metadata": {}}
+                    for cid in batch_cids
+                ]
+            else:
+                batch_chunks = []
+
+            graph_task = TaskCommandMessage(
+                correlation_id=f"{correlation_id}-graph-b{batch_num}",
+                investigation_id=investigation_id,
+                action=TaskAction.CREATE,
+                capability=CAPABILITY_GRAPH,
+                payload={
+                    "file_path": file_path,
+                    "chunks": batch_chunks,
+                    "chunk_ids": batch_cids,
+                    "entities": batch_entities,
+                    "inferred_relationships": batch_rels,
+                    "batch_num": batch_num,
+                    "total_batches": total_batches,
+                    "pipeline_context": pipeline_ctx,
+                },
+                metadata={
+                    "source_stage": STAGE_GRAPH,
+                    "entity_count": len(batch_entities),
+                    "chunk_count": len(batch_cids),
+                    "batch_num": batch_num,
+                    "total_batches": total_batches,
+                },
+            )
+            graph_tasks.append(graph_task)
+
+        if len(graph_tasks) > 1:
+            logger.info(
+                "graph_tasks_batched total=%d entities=%d rels=%d file=%s",
+                len(graph_tasks), len(entities), len(merged_relationships), file_path,
+            )
+
         await self._update_ledger(
             file_path=file_path,
             status=StageStatus.PENDING.value,
             stage=STAGE_GRAPH,
-            metadata={"correlation_id": f"{correlation_id}-graph"},
+            metadata={
+                "correlation_id": f"{correlation_id}-graph",
+                "batches": len(graph_tasks),
+            },
         )
-        return [graph_task]
+        return graph_tasks
 
 
 class GraphResultHandler(PipelineStageHandler):
     """
     Consumes graph write results. Final stage in the pipeline.
+
+    Relex relation scoring now runs inline during extract stage
+    (see ExtractResultHandler), so no post-hoc enrichment trigger.
     """
 
     STAGE_NAME = STAGE_GRAPH
@@ -729,13 +1045,18 @@ class PipelineRouter:
         # Instantiate handlers
         self.handlers: Dict[str, PipelineStageHandler] = {}
         for stage_name, handler_cls in STAGE_HANDLERS.items():
-            self.handlers[stage_name] = handler_cls(
+            handler = handler_cls(
                 bus=bus, ledger=ledger, worker_id=self.worker_id,
             )
+            self.handlers[stage_name] = handler
 
         # Stats
         self._processed = 0
         self._errors = 0
+        # Per-stage completion counters for benchmark visibility
+        self._stage_completed: Dict[str, int] = {s: 0 for s in STAGE_HANDLERS}
+        # Track subscriptions for cleanup
+        self._subscriptions: list = []
 
     async def start(self) -> None:
         """Start listening for results and routing them through the pipeline."""
@@ -744,7 +1065,7 @@ class PipelineRouter:
         logger.info("pipeline_router_started investigation=%s", self.investigation_id)
 
     async def stop(self) -> None:
-        """Stop the router."""
+        """Stop the router and clean up durable NATS consumers."""
         self._running = False
         if self._task:
             self._task.cancel()
@@ -752,11 +1073,41 @@ class PipelineRouter:
                 await self._task
             except asyncio.CancelledError:
                 pass
+
+        # Unsubscribe and delete durable consumers so the next router
+        # instance can subscribe with the same names
+        for sub in self._subscriptions:
+            try:
+                await sub.unsubscribe()
+            except Exception:
+                pass
+
+        # Delete durable consumers from the stream
+        if hasattr(self, "bus") and self.bus and self.bus.js:
+            for durable_name in [
+                f"pipeline-router-{self.investigation_id}",
+                f"pipeline-router-extract-{self.investigation_id}",
+            ]:
+                try:
+                    await self.bus.js.delete_consumer(
+                        STREAM_RESULTS, durable_name,
+                    )
+                except Exception:
+                    pass
+
+        self._subscriptions.clear()
         logger.info("pipeline_router_stopped processed=%d errors=%d",
                      self._processed, self._errors)
 
     def get_stats(self) -> Dict[str, Any]:
-        return {"processed": self._processed, "errors": self._errors}
+        return {
+            "processed": self._processed,
+            "errors": self._errors,
+            "stages": {
+                s: {"completed": c}
+                for s, c in self._stage_completed.items()
+            },
+        }
 
     async def _consume_loop(self) -> None:
         """Main consume loop — reads results from multiple streams and routes them."""
@@ -780,53 +1131,94 @@ class PipelineRouter:
                 logger.error("pipeline_router_reader_error", error=str(e))
 
         # Subscribe to general results on STREAM_RESULTS
-        sub1 = await self.bus.js.subscribe(
-            subject=sub_results,
-            stream=STREAM_RESULTS,
-            durable=f"pipeline-router-{self.investigation_id}",
-            manual_ack=True,
-        )
+        sub1 = None
+        try:
+            sub1 = await self.bus.js.subscribe(
+                subject=sub_results,
+                stream=STREAM_RESULTS,
+                durable=f"pipeline-router-{self.investigation_id}",
+                deliver_policy=DeliverPolicy.ALL,
+                manual_ack=True,
+            )
+            logger.info("pipeline_router_subscribed stream=%s subject=%s",
+                        STREAM_RESULTS, sub_results)
+            self._subscriptions.append(sub1)
+        except Exception as e:
+            logger.error("pipeline_router_subscribe_failed stream=%s error=%s",
+                         STREAM_RESULTS, e)
 
-        # Subscribe to extraction results on STREAM_EXTRACTION_RESULTS
-        sub2 = await self.bus.js.subscribe(
-            subject=sub_extraction,
-            stream=STREAM_EXTRACTION_RESULTS,
-            durable=f"pipeline-router-extract-{self.investigation_id}",
-            manual_ack=True,
-        )
+        # Subscribe to extraction results on the general results stream
+        # (STREAM_EXTRACTION_RESULTS overlaps with STREAM_RESULTS subjects,
+        # so we use STREAM_RESULTS for both subscriptions)
+        sub2 = None
+        try:
+            sub2 = await self.bus.js.subscribe(
+                subject=sub_extraction,
+                stream=STREAM_RESULTS,
+                durable=f"pipeline-router-extract-{self.investigation_id}",
+                deliver_policy=DeliverPolicy.ALL,
+                manual_ack=True,
+            )
+            logger.info("pipeline_router_subscribed stream=%s subject=%s",
+                        STREAM_RESULTS, sub_extraction)
+            self._subscriptions.append(sub2)
+        except Exception as e:
+            logger.error("pipeline_router_subscribe_failed stream=%s error=%s",
+                         STREAM_RESULTS, e)
+
+        if sub1 is None and sub2 is None:
+            logger.error("pipeline_router_no_streams — cannot consume results")
+            return
 
         # Start background reader tasks
-        task1 = asyncio.create_task(_reader(sub1))
-        task2 = asyncio.create_task(_reader(sub2))
+        reader_tasks: list[asyncio.Task] = []
+        if sub1 is not None:
+            reader_tasks.append(asyncio.create_task(_reader(sub1)))
+        if sub2 is not None:
+            reader_tasks.append(asyncio.create_task(_reader(sub2)))
+
+        # Process messages concurrently to avoid blocking on slow handlers
+        # (e.g., ExtractResultHandler does pattern inference + Relex inline).
+        max_concurrent = 8
+        semaphore = asyncio.Semaphore(max_concurrent)
+        pending: set[asyncio.Task] = set()
+
+        async def _process_one(msg, sub_obj) -> None:
+            async with semaphore:
+                try:
+                    result = TaskResultMessage.from_json(msg.data)
+                    await self._handle_result(result)
+                    await msg.ack()
+                except Exception as e:
+                    self._errors += 1
+                    logger.error("pipeline_router_process_error", error=str(e))
+                    try:
+                        await msg.nak()
+                    except Exception:
+                        pass
+                finally:
+                    queue.task_done()
 
         try:
             while self._running:
                 try:
                     # Get next message from queue with timeout so we can check running status
                     msg, sub_obj = await asyncio.wait_for(queue.get(), timeout=1.0)
-                    try:
-                        result = TaskResultMessage.from_json(msg.data)
-                        await self._handle_result(result)
-                        await msg.ack()
-                    except Exception as e:
-                        self._errors += 1
-                        logger.error("pipeline_router_process_error", error=str(e))
-                        # Nak the message on failure so it can be retried
-                        try:
-                            await msg.nak()
-                        except Exception:
-                            pass
-                    finally:
-                        queue.task_done()
+                    task = asyncio.create_task(_process_one(msg, sub_obj))
+                    pending.add(task)
+                    task.add_done_callback(pending.discard)
                 except asyncio.TimeoutError:
                     continue
         except asyncio.CancelledError:
             pass
         finally:
-            # Cancel reader tasks
-            task1.cancel()
-            task2.cancel()
-            await asyncio.gather(task1, task2, return_exceptions=True)
+            # Wait for pending handlers to finish, then cancel reader tasks
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+            for t in reader_tasks:
+                t.cancel()
+            if reader_tasks:
+                await asyncio.gather(*reader_tasks, return_exceptions=True)
 
     async def _handle_result(self, result: TaskResultMessage) -> None:
         """Route a single result through the pipeline."""
@@ -841,23 +1233,11 @@ class PipelineRouter:
         next_tasks = await handler.handle_result(result)
         published = await handler._publish_next_tasks(next_tasks)
 
-        # Publish a result message for the current stage completion
-        result_msg = TaskResultMessage(
-            correlation_id=result.correlation_id,
-            investigation_id=result.investigation_id,
-            task_id=result.task_id,
-            status="success" if result.status == "success" else "failure",
-            result=result.result,
-            error=result.error,
-            worker_id=self.worker_id,
-            metadata={
-                **result.metadata,
-                "next_tasks_published": published,
-            },
-        )
-        await self.bus.publish_task_result(result_msg)
-
+        # Stage completion logged; no publish-back (avoids infinite loop
+        # on oracle.results.<investigation_id> that we listen on).
         self._processed += 1
+        if stage in self._stage_completed:
+            self._stage_completed[stage] += 1
 
 
 # =====================================================================

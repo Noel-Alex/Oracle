@@ -2,6 +2,13 @@ export interface GraphNode {
   id: string;
   labels: string[];
   properties: Record<string, unknown>;
+  /** Pre-computed spatial coordinates (0-1 range, set by layout precomputation) */
+  x?: number;
+  y?: number;
+  /** PageRank score for LOD filtering */
+  pagerank?: number;
+  /** Louvain community ID for coloring */
+  community?: number;
 }
 
 export interface GraphEdge {

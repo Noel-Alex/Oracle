@@ -182,7 +182,7 @@ class FileDiscoveryWorker:
         max_files: Optional[int] = None,
         include_patterns: Optional[List[str]] = None,
         exclude_patterns: Optional[List[str]] = None,
-        follow_symlinks: bool = False,
+        follow_symlinks: bool = True,
         workers: int = DEFAULT_WORKERS,
         chunk_size: int = DEFAULT_CHUNK_SIZE,
         progress_callback: Optional[callable] = None,
@@ -570,21 +570,26 @@ class FileDiscoveryWorker:
                 # Collect files
                 for file_name in files:
                     file_path = root_path / file_name
-                    
+
                     # Check for symbolic links
                     if not self.follow_symlinks and file_path.is_symlink():
                         self._stats.skipped_files += 1
                         continue
-                    
+
                     all_files.append(file_path)
-                    
+
                     # Check max files limit
                     if len(all_files) >= self.max_files:
-                        logger.warning(f"Reached max files limit: {self.max_files}")
+                        logger.info(f"Collected {self.max_files} files (limit reached)")
                         break
-                
+
                 # Update progress
                 self._update_progress(len(all_files), len(all_files), str(root_path))
+
+                # Break out of os.walk if we've collected enough files
+                if len(all_files) >= self.max_files:
+                    dirs[:] = []  # Stop further directory recursion
+                    break
             
             logger.info(f"Collected {len(all_files)} files from {total_dirs} directories")
             
@@ -595,7 +600,7 @@ class FileDiscoveryWorker:
                 
                 # Check if we've already reached the limit
                 if len(discovered_files) >= self.max_files:
-                    logger.warning(f"Reached max files limit: {self.max_files}")
+                    logger.info(f"Reached max files limit: {self.max_files}")
                     break
                 
                 chunk = all_files[i:i + self.chunk_size]
@@ -621,7 +626,7 @@ class FileDiscoveryWorker:
                 
                 # Check max files limit
                 if len(discovered_files) >= self.max_files:
-                    logger.warning(f"Reached max files limit: {self.max_files}")
+                    logger.info(f"Reached max files limit: {self.max_files}")
                     break
             
             self._stats.filtered_files = len(discovered_files)

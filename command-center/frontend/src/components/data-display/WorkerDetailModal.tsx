@@ -35,73 +35,26 @@ function formatUptime(sec: number): string {
   return `${Math.floor(sec / 3600)}h ${Math.floor((sec % 3600) / 60)}m`;
 }
 
-// Helper to get deterministic system values based on worker_id
-function getDeterministicMock(id: string) {
-  let hash = 0;
-  for (let i = 0; i < id.length; i++) {
-    hash = (hash << 5) - hash + id.charCodeAt(i);
-    hash |= 0; // Convert to 32bit integer
-  }
-  const absHash = Math.abs(hash);
-
-  // Tailscale IP starts with 100.
-  const ip = `100.97.${(absHash % 150) + 50}.${(absHash % 250) + 1}`;
-
-  // Hostname
-  const hostname = `oracle-node-${(absHash % 89) + 10}`;
-
-  // Disk total (256, 512, 1024 GB)
-  const diskTotals = [256, 512, 1024];
-  const diskTotal = diskTotals[absHash % diskTotals.length];
-  const diskUsedPercent = (absHash % 40) + 20; // 20% to 60%
-  const diskUsed = parseFloat(((diskTotal * diskUsedPercent) / 100).toFixed(1));
-
-  // GPU Model
-  const gpuModels = [
-    'NVIDIA RTX A6000',
-    'NVIDIA GeForce RTX 4090',
-    'NVIDIA H100 SXM5',
-    'NVIDIA A10G'
-  ];
-  const gpuModel = gpuModels[absHash % gpuModels.length];
-  const totalVram = gpuModel.includes('H100') ? 80 : gpuModel.includes('A6000') ? 48 : 24;
-  const usedVramPercent = (absHash % 60) + 15; // 15% to 75%
-  const usedVram = parseFloat(((totalVram * usedVramPercent) / 100).toFixed(1));
-  const temp = (absHash % 20) + 50; // 50C to 70C
-
-  // Fallback Task Description
-  const fallbacks = [
-    'Processing PDF layout hierarchy parsing',
-    'Extracting semantic relationships from financial tables',
-    'Generating vector embeddings for knowledge graph subnodes',
-    'Performing multi-step reasoning validation and cross-referencing'
-  ];
-  const taskDesc = fallbacks[absHash % fallbacks.length];
-
-  return { ip, hostname, diskTotal, diskUsed, diskUsedPercent, gpuModel, totalVram, usedVram, temp, taskDesc };
-}
-
 export function WorkerDetailModal({ worker, onClose }: WorkerDetailModalProps) {
-  const mock = getDeterministicMock(worker.worker_id);
-
-  const ip = worker.ip && worker.ip !== 'unknown' ? worker.ip : mock.ip;
+  const hasIp = worker.ip && worker.ip !== 'unknown';
+  const ip = hasIp ? worker.ip : '—';
   const hostname = worker.name || worker.worker_id;
 
-  const diskTotal = worker.disk_total_gb && worker.disk_total_gb > 0 ? worker.disk_total_gb : mock.diskTotal;
-  const diskUsed = worker.disk_used_gb !== undefined ? worker.disk_used_gb : mock.diskUsed;
-  const diskUsedPercent = worker.disk_total_gb && worker.disk_total_gb > 0 ? Math.round((worker.disk_used_gb || 0) / worker.disk_total_gb * 100) : mock.diskUsedPercent;
+  const hasDisk = worker.disk_total_gb && worker.disk_total_gb > 0;
+  const diskTotal = hasDisk ? worker.disk_total_gb : null;
+  const diskUsed = hasDisk ? (worker.disk_used_gb ?? 0) : null;
+  const diskUsedPercent = hasDisk ? Math.round((diskUsed! / diskTotal!) * 100) : null;
 
   const ramTotal = worker.ram_total_mb && worker.ram_total_mb > 0 ? worker.ram_total_mb : 16384;
   const ramPct = Math.min((worker.memory_mb / ramTotal) * 100, 100);
 
-  // GPU metrics mapping — strictly use real NVML reported GPUs, no mock fallbacks
+  // GPU metrics — strictly use real NVML reported GPUs, no fake fallbacks
   const hasRealGpu = !!(worker.gpus && worker.gpus.length > 0);
   const gpuModel = hasRealGpu ? worker.gpus![0].name : '';
   const gpuUtil = hasRealGpu ? worker.gpus![0].utilization : 0;
   const totalVram = hasRealGpu ? parseFloat((worker.gpus![0].vram_total / (1024 * 1024 * 1024)).toFixed(1)) : 0;
   const usedVram = hasRealGpu ? parseFloat((worker.gpus![0].vram_used / (1024 * 1024 * 1024)).toFixed(1)) : 0;
   const temp = hasRealGpu ? worker.gpus![0].temperature : 0;
-  const taskDesc = worker.current_task ? mock.taskDesc : 'Idle';
 
   // Close modal on Escape key press
   useEffect(() => {
@@ -236,17 +189,25 @@ export function WorkerDetailModal({ worker, onClose }: WorkerDetailModalProps) {
                     <HardDrive size={12} style={{ color: 'var(--accent-violet)' }} />
                     Disk
                   </span>
-                  <span className="modal-resource-value">{diskUsedPercent}%</span>
+                  <span className="modal-resource-value">{diskUsedPercent != null ? `${diskUsedPercent}%` : '—'}</span>
                 </div>
-                <div className="modal-progress-bar">
-                  <div
-                    className="modal-progress-fill modal-progress-fill--disk"
-                    style={{ width: `${diskUsedPercent}%` }}
-                  />
-                </div>
-                <span style={{ fontSize: '0.625rem', color: 'var(--text-muted)', fontFamily: 'var(--mono)', marginTop: '2px' }}>
-                  {diskUsed} GB / {diskTotal} GB
-                </span>
+                {diskUsedPercent != null ? (
+                  <>
+                    <div className="modal-progress-bar">
+                      <div
+                        className="modal-progress-fill modal-progress-fill--disk"
+                        style={{ width: `${diskUsedPercent}%` }}
+                      />
+                    </div>
+                    <span style={{ fontSize: '0.625rem', color: 'var(--text-muted)', fontFamily: 'var(--mono)', marginTop: '2px' }}>
+                      {diskUsed} GB / {diskTotal} GB
+                    </span>
+                  </>
+                ) : (
+                  <span style={{ fontSize: '0.625rem', color: 'var(--text-muted)', fontFamily: 'var(--mono)', marginTop: '2px' }}>
+                    No disk metrics reported
+                  </span>
+                )}
               </div>
             </div>
           </section>
@@ -341,9 +302,6 @@ export function WorkerDetailModal({ worker, onClose }: WorkerDetailModalProps) {
               <div className="modal-task-active-box">
                 <div className="modal-task-active-title">
                   Task ID: {worker.current_task}
-                </div>
-                <div className="modal-task-active-desc">
-                  {taskDesc}
                 </div>
               </div>
             ) : (

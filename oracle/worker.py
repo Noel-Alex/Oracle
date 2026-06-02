@@ -19,21 +19,30 @@ Environment variables (override defaults and config):
 """
 
 import asyncio
+import concurrent.futures
 import json
 import logging
 import os
 import platform
 import signal
 import sys
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from threading import Thread
 from typing import Any, Callable, Dict, List, Optional, Set
+from urllib.parse import urlparse, urlunparse
 
 import nats
 from nats.errors import TimeoutError as NatsTimeoutError
+from nats.js.api import (
+    StreamConfig,
+    RetentionPolicy,
+    StorageType,
+    DiscardPolicy,
+)
 
 # Load config defaults first (also reads .env)
 try:
@@ -107,8 +116,6 @@ DEFAULT_HEALTH_PORT = int(os.getenv("ORACLE_HEALTH_PORT", str(DEFAULT_HEALTH_POR
 DEFAULT_QDRANT_URL = os.getenv("ORACLE_QDRANT_URL", DEFAULT_QDRANT_URL)
 DEFAULT_TEI_URL = os.getenv("ORACLE_TEI_URL", DEFAULT_TEI_URL)
 
-NATS_STREAM = "oracle_ingestion_tasks"
-NATS_SUBJECT_PREFIX = "oracle.tasks."
 NATS_DRAIN_TIMEOUT = 5  # seconds
 
 # ---------------------------------------------------------------------------
@@ -139,13 +146,57 @@ except ImportError:
     HAS_ASYNC_TIMED = False
 
 # Capabilities -> subject mapping
-CAPABILITY_SUBJECTS = {
-    "embedding": "oracle.tasks.embedding",
-    "extraction": "oracle.tasks.extraction",
-    "parsing": "oracle.tasks.parsing",
+CAPABILITY_JETSTREAM = {
+    "embedding": {
+        "stream": "oracle_embedding",
+        "subject": "oracle.tasks.embedding",
+        "stream_subjects": ["oracle.tasks.embedding", "oracle.tasks.embedding.>"],
+    },
+    "extraction": {
+        "stream": "oracle_extraction",
+        "subject": "oracle.tasks.extraction",
+        "stream_subjects": ["oracle.tasks.extraction", "oracle.tasks.extraction.>"],
+    },
+    "parsing": {
+        "stream": "oracle_ingestion",
+        "subject": "oracle.tasks.ingestion.parse",
+        "stream_subjects": ["oracle.tasks.ingestion", "oracle.tasks.ingestion.>"],
+    },
+    "chunking": {
+        "stream": "oracle_chunking",
+        "subject": "oracle.tasks.chunking",
+        "stream_subjects": ["oracle.tasks.chunking", "oracle.tasks.chunking.>"],
+    },
+    "graph_writes": {
+        "stream": "oracle_graph_writes",
+        "subject": "oracle.tasks.graph_writes",
+        "stream_subjects": ["oracle.tasks.graph_writes", "oracle.tasks.graph_writes.>"],
+    },
+    # DEPRECATED: Relex now runs inline in ExtractResultHandler.
+    # Only registered when ORACLE_ENABLE_DEPRECATED_ENRICHMENT=1.
+    "graph_enrichment": {
+        "stream": "oracle_enrichment",
+        "subject": "oracle.tasks.enrichment.graph",
+        "stream_subjects": ["oracle.tasks.enrichment.*"],
+    },
 }
 
-ALL_CAPABILITIES = set(CAPABILITY_SUBJECTS.keys())
+ALL_CAPABILITIES = set(CAPABILITY_JETSTREAM.keys())
+
+# Map dispatcher capability names (e.g. "ingestion.parse") to executor
+# handler names (e.g. "parsing").
+_capability_name_map: Dict[str, str] = {
+    "ingestion.parse": "parsing",
+    "ingestion.chunk": "chunking",  # legacy dispatcher capability name
+    "chunking": "chunking",         # current capability name
+    "ingestion.embed": "embedding",
+    "ingestion.extract": "extraction",
+    "ingestion.graph": "graph_writes",
+    # Short names (used by dispatcher PipelineRouter)
+    "embedding": "embedding",
+    "extraction": "extraction",
+    "graph_writes": "graph_writes",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -157,6 +208,9 @@ class IngestionTask:
     task_id: str
     capability: str          # "embedding" | "extraction" | "parsing"
     payload: Dict[str, Any]  # capability-specific arguments
+    investigation_id: str = ""  # from TaskCommandMessage
+    correlation_id: str = ""    # from TaskCommandMessage
+    source_stage: str = ""      # from TaskCommandMessage.metadata.source_stage
     source: str = "coordinator"
     created_at: float = 0.0
     priority: int = 0
@@ -213,136 +267,288 @@ class CapabilityExecutor:
     """
     Registry of capability -> async callable mapping.
     Each executor receives the task payload dict and returns a result dict.
+
+    CPU-bound stages (parsing, chunking) use synchronous handlers dispatched
+    through a ThreadPoolExecutor — no asyncio.run() overhead per call.
+    Parser / chunker instances are cached per thread so the docling preload
+    (and constructor overhead) only fires once per thread, not per file.
     """
+
+    # CPU-bound stages that should run in a thread pool to avoid
+    # blocking the asyncio event loop (PyMuPDF / chunking run sync code internally).
+    _CPU_BOUND_STAGES = frozenset({"parsing", "chunking"})
 
     def __init__(self, qdrant_url: str, tei_url: str):
         self.qdrant_url = qdrant_url
         self.tei_url = tei_url
         self._handlers: Dict[str, Callable] = {}
+        # Sync handlers for CPU-bound stages — called directly via run_in_executor.
+        self._handlers_sync: Dict[str, Callable] = {}
+        # Thread-local parser / chunker caches (one instance per thread, not per file).
+        self._parser_per_thread: Dict[int, Any] = {}
+        self._chunker_per_thread: Dict[int, Any] = {}
+        self._cache_lock = threading.Lock()
+        self._thread_pool = concurrent.futures.ThreadPoolExecutor(
+            max_workers=int(os.getenv("ORACLE_THREAD_POOL_SIZE", "24")),
+            thread_name_prefix="oracle-cpu-",
+        )
+        # Shared GPU workers — created once, reused across all tasks to avoid
+        # per-document HTTP/gRPC client setup (~200ms overhead each).
+        self._embed_worker: Any = None
+        self._extract_worker: Any = None
+        # Shared semaphore to bound total concurrent TEI calls across all
+        # documents (httpx connection pool is limited to 16 connections).
+        self._tei_sem = asyncio.Semaphore(16)
         self._register_defaults()
 
     def _register_defaults(self) -> None:
         self.register("embedding", self._exec_embedding)
         self.register("extraction", self._exec_extraction)
         self.register("parsing", self._exec_parsing)
+        self.register("chunking", self._exec_chunking)
+        self.register("graph_writes", self._exec_graph_writes)
+        # Sync handlers for CPU-bound stages — called via run_in_executor directly.
+        self._handlers_sync["parsing"] = self._exec_parsing_sync
+        self._handlers_sync["chunking"] = self._exec_chunking_sync
+        # graph_enrichment is DEPRECATED — Relex runs inline in ExtractResultHandler.
+        # Gate behind ORACLE_ENABLE_DEPRECATED_ENRICHMENT for backward compat only.
+        if os.environ.get("ORACLE_ENABLE_DEPRECATED_ENRICHMENT") == "1":
+            logger.warning(
+                "deprecated_capability_registered capability=graph_enrichment "
+                "reason=Relex_runs_inline_in_ExtractResultHandler_no_post-hoc_task_needed"
+            )
+            self.register("graph_enrichment", self._exec_graph_enrichment)
 
     def register(self, capability: str, handler: Callable) -> None:
         self._handlers[capability] = handler
 
+    def _get_parser(self) -> Any:
+        """Return a cached DocumentParser for the current thread."""
+        tid = threading.get_ident()
+        parser = self._parser_per_thread.get(tid)
+        if parser is None:
+            from oracle.ingestion.parser import DocumentParser
+            parser = DocumentParser(preload_models=False)
+            with self._cache_lock:
+                self._parser_per_thread[tid] = parser
+        return parser
+
+    def _get_chunker(self) -> Any:
+        """Return a cached SemanticChunker for the current thread."""
+        tid = threading.get_ident()
+        chunker = self._chunker_per_thread.get(tid)
+        if chunker is None:
+            from oracle.ingestion.chunking import SemanticChunker
+            chunker = SemanticChunker()
+            with self._cache_lock:
+                self._chunker_per_thread[tid] = chunker
+        return chunker
+
     async def execute(self, capability: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+        # Normalize capability names: the dispatcher uses full subject-path
+        # names like "ingestion.parse" while the executor registers short
+        # names like "parsing".
+        normalized = _capability_name_map.get(capability, capability)
         handler = self._handlers.get(capability)
         if handler is None:
+            handler = self._handlers.get(normalized)
+        if handler is None:
             raise ValueError(f"Unknown capability: {capability}")
+
+        # Route CPU-bound stages through a thread pool using the sync handler
+        # directly — no asyncio.run() overhead (which creates/destroys an event
+        # loop per call, adding ~50ms per 4ms parse).
+        if normalized in self._CPU_BOUND_STAGES:
+            handler_sync = self._handlers_sync.get(normalized)
+            if handler_sync is not None:
+                loop = asyncio.get_running_loop()
+                return await loop.run_in_executor(
+                    self._thread_pool,
+                    handler_sync,
+                    payload,
+                )
+
         return await handler(payload)
+
+    # ----- shared GPU workers ----------------------------------------------
+
+    async def _get_embed_worker(self) -> Any:
+        """Return a shared EmbeddingWorker (created once, reused across tasks).
+
+        Avoids per-document overhead of creating a new httpx.AsyncClient
+        (~100ms) and Qdrant gRPC channel (~100ms).  The worker is safe for
+        concurrent use — httpx and Qdrant client are both thread/async-safe.
+        """
+        if self._embed_worker is None:
+            from oracle.ingestion.embedding import EmbeddingWorker
+            self._embed_worker = EmbeddingWorker(
+                qdrant_url=self.qdrant_url,
+                tei_url=self.tei_url,
+                qdrant_collection="oracle_embeddings",
+            )
+        return self._embed_worker
+
+    async def _get_extract_worker(self) -> Any:
+        """Return a shared EntityExtractionWorker (created once, reused across tasks)."""
+        if self._extract_worker is None:
+            from oracle.ingestion.entity_extraction import EntityExtractionWorker
+            self._extract_worker = EntityExtractionWorker(
+                model_name=os.getenv("ORACLE_GLINER_MODEL", "urchade/gliner_multi-v2.1"),
+                min_confidence=float(os.getenv("ORACLE_GLINER_THRESHOLD", "0.3")),
+            )
+        return self._extract_worker
 
     # ----- embedding -------------------------------------------------------
 
     async def _exec_embedding(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        from oracle.ingestion.embedding import EmbeddingWorker
-
         texts: List[str] = payload.get("texts", [])
         chunk_ids: List[str] = payload.get("chunk_ids", [])
         metadatas: List[Dict] = payload.get("metadata", [{} for _ in texts])
-        collection: str = payload.get("collection", "oracle_embeddings")
+        file_path: str = payload.get("file_path", "")
 
         if not chunk_ids:
             chunk_ids = [str(uuid.uuid4()) for _ in texts]
         while len(metadatas) < len(texts):
             metadatas.append({})
 
-        worker = EmbeddingWorker(
-            qdrant_url=self.qdrant_url,
-            tei_url=self.tei_url,
-            qdrant_collection=collection,
-        )
+        worker = await self._get_embed_worker()
 
         stats: Dict[str, Any] = {
+            "file_path": file_path,
             "embedded": 0, "stored": 0, "failed": 0, "chunk_ids": [],
         }
 
         batch_size = 32
+        # Build all batches for this document
+        batches: List[tuple] = []
         for i in range(0, len(texts), batch_size):
-            bt = texts[i:i + batch_size]
-            bc = chunk_ids[i:i + batch_size]
-            bm = metadatas[i:i + batch_size]
+            batches.append((
+                texts[i:i + batch_size],
+                chunk_ids[i:i + batch_size],
+                metadatas[i:i + batch_size],
+            ))
 
-            try:
-                embeddings = await worker.embed_documents(bt)
-                stats["embedded"] += len(embeddings)
+        if not batches:
+            return stats
 
-                points = []
-                for emb, cid, meta in zip(embeddings, bc, bm):
-                    points.append({
-                        "id": str(uuid.uuid5(uuid.NAMESPACE_DNS, cid)),
-                        "vector": emb,
-                        "payload": {**meta, "chunk_id": cid},
-                    })
-                ok = await worker._write_batch_to_qdrant(points)
-                if ok:
-                    stats["stored"] += len(points)
-                else:
-                    stats["failed"] += len(points)
-                stats["chunk_ids"].extend(bc)
+        # Process batches concurrently — overlap Qdrant writes of batch N
+        # with TEI inference of batch N+1.  Use a shared semaphore to bound
+        # total concurrent TEI calls across all documents (avoids overwhelming
+        # the httpx connection pool and TEI's internal request queue).
 
-            except Exception as exc:
-                logger.error("embedding_batch_error at offset %d: %s", i, exc)
-                stats["failed"] += len(bt)
+        async def _process_batch(
+            bt: List[str], bc: List[str], bm: List[Dict],
+        ) -> Dict[str, Any]:
+            async with self._tei_sem:
+                try:
+                    embeddings = await worker.embed_documents(bt)
+                    points = []
+                    for emb, cid, meta in zip(embeddings, bc, bm):
+                        points.append({
+                            "id": str(uuid.uuid5(uuid.NAMESPACE_DNS, cid)),
+                            "vector": emb,
+                            "payload": {**meta, "chunk_id": cid},
+                        })
+                    ok = await worker._write_batch_to_qdrant(points)
+                    return {
+                        "embedded": len(embeddings),
+                        "stored": len(points) if ok else 0,
+                        "failed": len(bt) if not ok else 0,
+                        "chunk_ids": bc,
+                    }
+                except Exception as exc:
+                    logger.error(
+                        "embedding_batch_error file=%s: %s", file_path, exc,
+                    )
+                    return {
+                        "embedded": 0, "stored": 0, "failed": len(bt),
+                        "chunk_ids": [],
+                    }
+
+        results = await asyncio.gather(
+            *[_process_batch(bt, bc, bm) for bt, bc, bm in batches],
+        )
+
+        for r in results:
+            stats["embedded"] += r["embedded"]
+            stats["stored"] += r["stored"]
+            stats["failed"] += r["failed"]
+            stats["chunk_ids"].extend(r["chunk_ids"])
 
         return stats
 
     # ----- entity extraction -----------------------------------------------
 
     async def _exec_extraction(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        from oracle.ingestion.entity_extraction import EntityExtractionWorker
-
         texts: List[str] = payload.get("texts", [])
-        model: Optional[str] = payload.get("model")
-        min_confidence: float = payload.get("min_confidence", 0.5)
+        chunk_ids: List[str] = payload.get("chunk_ids", [])
+        chunk_texts: Dict[str, str] = payload.get("chunk_texts", {})
+        file_path: str = payload.get("file_path", "")
+        min_confidence: float = payload.get("min_confidence", 0.3)
 
-        extractor = EntityExtractionWorker(
-            model_name=model if model else "urchade/gliner_multi-v2.1",
-            min_confidence=min_confidence,
-        )
-        entities_all = []
+        extractor = await self._get_extract_worker()
+        # Honour per-task confidence overrides (re-create worker if confidence differs
+        # significantly — cheap insurance against stale config).
+        if abs(extractor.min_confidence - min_confidence) > 0.01:
+            extractor.min_confidence = min_confidence
 
-        for i, text in enumerate(texts):
-            cid = payload.get("chunk_ids", [])[i] if i < len(payload.get("chunk_ids", [])) else str(uuid.uuid4())
-            if not text or not text.strip():
-                continue
+        # Build (text, chunk_id) pairs for batch extraction, filtering empty texts
+        chunks = [
+            (texts[i], chunk_ids[i] if i < len(chunk_ids) else str(uuid.uuid4()))
+            for i in range(len(texts))
+            if texts[i] and texts[i].strip()
+        ]
+
+        entities_all: List[dict] = []
+        if chunks:
             try:
-                result = await extractor.extract(text, cid)
-                if result.success:
-                    entities_all.extend([e.to_dict() for e in result.entities])
-                else:
-                    logger.warning("extraction failed for chunk %s: %s", cid, result.error)
+                results = await extractor.extract_batch(chunks)
+                for result in results:
+                    if result.success:
+                        entities_all.extend([e.to_dict() for e in result.entities])
             except Exception as exc:
-                logger.error("extraction_error for chunk %s: %s", cid, exc)
+                logger.error("extraction_batch_error file=%s: %s", file_path, exc)
 
         return {
+            "file_path": file_path,
             "extracted": len(entities_all),
             "entities": entities_all,
+            "chunk_ids": chunk_ids,
+            "chunk_texts": chunk_texts,
         }
 
     # ----- document parsing ------------------------------------------------
 
-    async def _exec_parsing(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        from oracle.ingestion.parser import DocumentParser
+    # Sync handler — called from thread pool without asyncio overhead.
+    # Uses a cached DocumentParser per thread to avoid per-file constructor
+    # cost (docling preload attempts, etc.).
+    def _exec_parsing_sync(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        import asyncio as _asyncio
 
         file_path: str = payload.get("file_path", "")
         if not file_path:
             return {"status": "error", "error": "file_path is required", "chunks": []}
 
-        parser = DocumentParser()
+        parser = self._get_parser()
 
         try:
-            parsed = await parser.parse(file_path)
+            # DocumentParser.parse() is async but all its PDF parsing work is
+            # synchronous PyMuPDF calls.  We still need an event loop to drive
+            # the coroutine — but with a cached parser the constructor overhead
+            # (docling preload, etc.) is eliminated.  The one-shot asyncio.run
+            # costs ~5ms vs the old per-call overhead of ~2s.
+            parsed = _asyncio.run(parser.parse(file_path))
             return {
                 "file_path": file_path,
-                "status": "ok" if parsed.success else "error",
+                "content": parsed.content,
+                "pages": parsed.pages,
+                "tables": parsed.tables,
+                "images": parsed.images,
+                "status": "success" if parsed.success else "error",
                 "content_length": len(parsed.content),
-                "pages": len(parsed.pages),
-                "tables": len(parsed.tables),
-                "images": len(parsed.images),
+                "num_pages": len(parsed.pages),
+                "num_tables": len(parsed.tables),
+                "num_images": len(parsed.images),
                 "warnings": parsed.warnings[:5],
                 "error": parsed.error if not parsed.success else None,
             }
@@ -354,6 +560,160 @@ class CapabilityExecutor:
                 "chunks": [],
                 "error": str(exc),
             }
+
+    async def _exec_parsing(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """Async wrapper — delegates to the sync handler for consistency."""
+        return self._exec_parsing_sync(payload)
+
+    # ----- chunking -------------------------------------------------------
+
+    # Sync handler — called from thread pool without asyncio overhead.
+    def _exec_chunking_sync(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """Split parsed content into semantic chunks for embedding and extraction.
+
+        Calls _chunk_with_strategy directly — we are already inside a dedicated
+        thread so there is zero reason to spin up an event loop (asyncio.run)
+        only for chunker.chunk() to call asyncio.to_thread() right back.
+        """
+        from dataclasses import asdict as _asdict
+
+        file_path: str = payload.get("file_path", "")
+        content: str = payload.get("content", "")
+        pipeline_ctx = payload.get("pipeline_context", {})
+
+        if not content:
+            return {"status": "error", "error": "content is required for chunking", "chunks": [], "file_path": file_path}
+
+        chunker = self._get_chunker()
+
+        try:
+            chunks = chunker._chunk_with_strategy(
+                content, file_path, chunker.default_strategy,
+            )
+            chunk_list = []
+            for i, chunk in enumerate(chunks):
+                meta = getattr(chunk, "metadata", None)
+                if meta and not isinstance(meta, dict):
+                    meta_dict = {}
+                    for k, v in _asdict(meta).items():
+                        meta_dict[k] = v.value if hasattr(v, 'value') else v
+                else:
+                    meta_dict = meta or {}
+                chunk_list.append({
+                    "chunk_id": getattr(chunk, "chunk_id", f"chunk-{i}") or f"chunk-{i}",
+                    "text": getattr(chunk, "text", "") or "",
+                    "metadata": meta_dict,
+                })
+            return {
+                "file_path": file_path,
+                "chunks": chunk_list,
+                "chunk_count": len(chunk_list),
+                "status": "success",
+                "pipeline_context": pipeline_ctx,
+            }
+        except Exception as exc:
+            logger.error("chunking_error for %s: %s", file_path, exc)
+            return {
+                "file_path": file_path,
+                "status": "error",
+                "chunks": [],
+                "error": str(exc),
+                "pipeline_context": pipeline_ctx,
+            }
+
+    async def _exec_chunking(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """Async wrapper — delegates to the sync handler for consistency."""
+        return self._exec_chunking_sync(payload)
+
+    # ----- graph writes ---------------------------------------------------
+
+    async def _exec_graph_writes(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """Write entities, relationships, and chunks to FalkorDB knowledge graph."""
+        import os as _os
+        from oracle.knowledge_graph import write_graph
+        from oracle.knowledge_graph.adapter import FalkorDBAdapter
+
+        file_path = payload.get("file_path", "")
+        chunks = payload.get("chunks", [])
+        entities = payload.get("entities", [])
+        inferred_relationships = payload.get("inferred_relationships", [])
+
+        falkor_host = _os.environ.get("FALKORDB_HOST", "localhost")
+        falkor_port = int(_os.environ.get("FALKORDB_PORT", "6379"))
+        falkor_password = _os.environ.get("FALKORDB_PASSWORD", "")
+
+        adapter = FalkorDBAdapter(
+            host=falkor_host,
+            port=falkor_port,
+            password=falkor_password,
+        )
+
+        try:
+            await adapter.connect()
+            result = await write_graph(
+                driver=adapter,
+                file_path=file_path,
+                chunks=chunks,
+                entities=entities,
+                inferred_relationships=inferred_relationships,
+            )
+            await adapter.close()
+            return {
+                "file_path": file_path,
+                "status": "success",
+                "chunks_written": len(chunks),
+                "entities_written": len(entities),
+                "relationships_written": len(inferred_relationships),
+                "graph_result": str(result) if result else None,
+            }
+        except Exception as exc:
+            logger.error("graph_write_error for %s: %s", file_path, exc)
+            try:
+                await adapter.close()
+            except Exception:
+                pass
+            return {"file_path": file_path, "status": "error", "error": str(exc)}
+
+    # ----- graph enrichment ------------------------------------------------
+
+    async def _exec_graph_enrichment(
+        self, payload: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """DEPRECATED — Relex now runs inline in ExtractResultHandler.
+
+        This method only exists for backward compatibility.
+        Requires ORACLE_ENABLE_DEPRECATED_ENRICHMENT=1 to be reachable.
+        """
+        logger.warning(
+            "deprecated_capability_executed capability=graph_enrichment "
+            "reason=Relex_now_runs_inline_in_ExtractResultHandler"
+        )
+        backend = os.environ.get("ORACLE_ENRICHMENT_BACKEND", "relex")
+
+        if backend == "vllm":
+            from oracle.enrichment.graph_enricher_vllm_deprecated import (
+                GraphEnrichmentWorker,
+                EnrichmentConfig,
+            )
+            config = EnrichmentConfig()
+            worker = GraphEnrichmentWorker(config=config)
+        else:
+            from oracle.enrichment.relex_enricher import (
+                RelexEnrichmentWorker,
+                RelexEnrichmentConfig,
+            )
+            config = RelexEnrichmentConfig()
+            worker = RelexEnrichmentWorker(config=config)
+
+        try:
+            await worker.connect()
+            stats = await worker.handle_task(payload)
+            return {"status": "ok", "stats": stats}
+        except Exception as exc:
+            logger.error("graph_enrichment_error: %s", exc)
+            return {"status": "error", "error": str(exc)}
+        finally:
+            await worker.close()
 
 
 # ---------------------------------------------------------------------------
@@ -469,6 +829,12 @@ class IngestionWorker:
         self._shutdown_event = asyncio.Event()
         self._current_task: Optional[str] = None
         self._telemetry_task: Optional[asyncio.Task] = None
+        self._telemetry_urls = self._resolve_telemetry_urls()
+        # Track in-flight processing tasks so we don't block the fetch loop
+        # on slow GPU stages.  Tasks are auto-removed via done callback.
+        self._background_tasks: set[asyncio.Task] = set()
+        self._max_background = int(os.getenv(
+            "ORACLE_MAX_BACKGROUND_TASKS", "200"))
 
         # Components
         self.nc = None       # nats.NATS connection
@@ -479,6 +845,21 @@ class IngestionWorker:
 
         # Per-subscription handles
         self._subscriptions: List = []
+        # Per-stage semaphores allow independent concurrency per pipeline stage.
+        # CPU-bound stages (parse, chunk) get high concurrency since they're
+        # light sync work; GPU stages get moderate concurrency to avoid OOM.
+        self._stage_semaphores: Dict[str, asyncio.Semaphore] = {
+            "parsing": asyncio.Semaphore(
+                int(os.getenv("ORACLE_PARSE_CONCURRENT", "16"))),
+            "chunking": asyncio.Semaphore(
+                int(os.getenv("ORACLE_CHUNK_CONCURRENT", "8"))),
+            "embedding": asyncio.Semaphore(
+                int(os.getenv("ORACLE_EMBED_CONCURRENT", "4"))),
+            "extraction": asyncio.Semaphore(
+                int(os.getenv("ORACLE_EXTRACT_CONCURRENT", "4"))),
+            "graph_writes": asyncio.Semaphore(
+                int(os.getenv("ORACLE_GRAPH_CONCURRENT", "8"))),
+        }
 
     # ----- connection ------------------------------------------------------
 
@@ -491,72 +872,113 @@ class IngestionWorker:
             max_reconnect_attempts=-1,
         )
         self.js = self.nc.jetstream()
-        await self._ensure_stream()
+        await self._ensure_streams()
         await self._subscribe_to_capabilities()
         HealthHandler.connected = True
         logger.info("worker_connected capabilities=%s", sorted(self.capabilities))
 
-    async def _ensure_stream(self) -> None:
-        """Create or verify the oracle_ingestion_tasks stream."""
-        from nats.js.api import (
-            StreamConfig, RetentionPolicy, StorageType, DiscardPolicy,
-        )
-        subjects = [f"{NATS_SUBJECT_PREFIX}*" for _ in self.capabilities]
+    async def _ensure_streams(self) -> None:
+        """Verify canonical per-capability streams exist; create as fallback."""
+        seen_streams: set[str] = set()
+        for cap in self.capabilities:
+            cfg = CAPABILITY_JETSTREAM.get(cap)
+            if not cfg:
+                logger.warning("unknown_capability %s", cap)
+                continue
 
-        try:
-            await self.js.stream_info(NATS_STREAM)
-            logger.info("stream_verified name=%s", NATS_STREAM)
-            return
-        except Exception:
-            pass
+            stream_name = cfg["stream"]
+            if stream_name in seen_streams:
+                continue
+            seen_streams.add(stream_name)
 
-        try:
-            await self.js.add_stream(
-                config=StreamConfig(
-                    name=NATS_STREAM,
-                    subjects=subjects,
-                    retention=RetentionPolicy.WORK_QUEUE,
-                    storage=StorageType.FILE,
-                    max_age=60 * 60 * 24,  # 1 day
-                    discard=DiscardPolicy.OLD,
-                    max_msgs=50_000,
-                    max_msg_size=50 * 1024 * 1024,
-                ),
-            )
-            logger.info("stream_created name=%s", NATS_STREAM)
-        except Exception as e:
-            # Best-effort stream creation — existing streams (init script) or
-            # config conflicts shouldn't crash the worker
-            logger.warning("stream_error non-blocking detail=%s %s", type(e).__name__, e)
+            try:
+                await self.js.stream_info(stream_name)
+                logger.info("stream_verified capability=%s stream=%s", cap, stream_name)
+                continue
+            except Exception:
+                pass
+
+            try:
+                await self.js.add_stream(
+                    config=StreamConfig(
+                        name=stream_name,
+                        subjects=cfg["stream_subjects"],
+                        retention=RetentionPolicy.WORK_QUEUE,
+                        storage=StorageType.FILE,
+                        max_age=60 * 60 * 24,
+                        discard=DiscardPolicy.OLD,
+                        max_msgs=50_000,
+                        max_msg_size=50 * 1024 * 1024,
+                    ),
+                )
+                logger.info("stream_created capability=%s stream=%s subjects=%s",
+                            cap, stream_name, cfg["stream_subjects"])
+            except Exception as e:
+                # Best-effort stream creation — init script may own canonical setup.
+                logger.warning("stream_error non-blocking capability=%s stream=%s detail=%s %s",
+                               cap, stream_name, type(e).__name__, e)
 
     async def _subscribe_to_capabilities(self) -> None:
         """Create a durable pull subscription per capability."""
         for cap in self.capabilities:
-            subject = CAPABILITY_SUBJECTS.get(cap)
-            if not subject:
+            cfg = CAPABILITY_JETSTREAM.get(cap)
+            if not cfg:
                 logger.warning("unknown_capability %s", cap)
                 continue
 
+            subject = cfg["subject"]
+            stream_name = cfg["stream"]
             consumer_name = f"{self.worker_id}-{cap}"
 
             try:
-                sub = await self.js.pull_subscribe(
-                    subject=subject,
-                    durable=consumer_name,
-                )
-            except Exception:
+                await self.js.consumer_info(stream_name, consumer_name)
                 sub = await self.js.pull_subscribe_bind(
                     durable=consumer_name,
-                    stream=NATS_STREAM,
+                    stream=stream_name,
                 )
+            except Exception:
+                existing_consumer = await self._find_existing_consumer(stream_name, subject)
+                if existing_consumer:
+                    sub = await self.js.pull_subscribe_bind(
+                        durable=existing_consumer,
+                        stream=stream_name,
+                    )
+                    consumer_name = existing_consumer
+                else:
+                    sub = await self.js.pull_subscribe(
+                        subject=subject,
+                        durable=consumer_name,
+                        stream=stream_name,
+                    )
 
             self._subscriptions.append((cap, subject, sub))
-            logger.info("subscription_created capability=%s subject=%s consumer=%s",
-                        cap, subject, consumer_name)
+            logger.info("subscription_created capability=%s stream=%s subject=%s consumer=%s",
+                        cap, stream_name, subject, consumer_name)
+
+    async def _find_existing_consumer(self, stream_name: str, subject: str) -> Optional[str]:
+        """Reuse existing work-queue consumer for subject if one already exists."""
+        try:
+            consumers = await self.js.consumers_info(stream_name)
+        except Exception:
+            return None
+
+        for info in consumers:
+            config = getattr(info, "config", None)
+            if config is None:
+                continue
+            filter_subject = getattr(config, "filter_subject", None)
+            filter_subjects = getattr(config, "filter_subjects", None) or []
+            if filter_subject == subject or subject in filter_subjects:
+                durable = getattr(config, "durable_name", None) or getattr(info, "name", None)
+                if durable:
+                    logger.info("subscription_reusing_consumer stream=%s subject=%s consumer=%s",
+                                stream_name, subject, durable)
+                    return durable
+        return None
 
     # ----- main loop -------------------------------------------------------
 
-    async def run(self, fetch_batch: int = 5, wait_seconds: int = 30) -> None:
+    async def run(self, fetch_batch: int = 20, wait_seconds: int = 30) -> None:
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
             loop.add_signal_handler(sig, self._schedule_shutdown)
@@ -565,7 +987,10 @@ class IngestionWorker:
                      self.worker_id, sorted(self.capabilities))
 
         # Start telemetry loop task
-        self._telemetry_task = asyncio.create_task(self._push_telemetry_loop())
+        if self._telemetry_urls:
+            self._telemetry_task = asyncio.create_task(self._push_telemetry_loop())
+        else:
+            logger.info("telemetry_push_disabled reason=no_reachable_coordinator_url_configured")
 
         # Initialize telemetry metrics registry
         reg: Any = None
@@ -579,44 +1004,52 @@ class IngestionWorker:
         while not self._shutdown_event.is_set():
             processed = 0
 
-            # Update queue depth gauge if registry available
-            if reg is not None:
+            # Concurrent fetch from all subscriptions instead of sequential blocking
+            async def _fetch_one(cap: str, sub) -> List[Any]:
                 try:
-                    # Approximate depth from fetch timeout — better than nothing
-                    for cap, _, _ in self._subscriptions:
-                        reg.queue_depth(cap, 0)  # reset between fetches
-                except Exception:
-                    pass
-
-            for cap, subject, sub in self._subscriptions:
-                if self._shutdown_event.is_set():
-                    break
-
-                fetch_start = time.monotonic()
-                try:
-                    msgs = await sub.fetch(batch=fetch_batch, timeout=wait_seconds)
+                    return await sub.fetch(batch=fetch_batch, timeout=1.0)
                 except NatsTimeoutError:
-                    continue
-                except Exception as exc:
-                    logger.error("fetch_error capability=%s: %s", cap, exc)
-                    if reg is not None:
-                        reg.task_failed(cap, "fetch_error")
-                    await asyncio.sleep(2)
-                    continue
-                finally:
-                    if reg is not None:
-                        fetch_ms = (time.monotonic() - fetch_start) * 1000
-                        # Record latency on the ingestion metrics if available
-                        try:
-                            from oracle.ingestion.metrics import get_metrics_collector, PROMETHEUS_AVAILABLE
-                            if PROMETHEUS_AVAILABLE:
-                                get_metrics_collector().record_latency_ms(
-                                    "nats_consume_latency_ms", fetch_ms,
-                                )
-                        except Exception:
-                            pass
+                    return []
+                except Exception:
+                    return []
 
+            # Fire all fetches concurrently — each 1s timeout, no blocking
+            fetch_tasks = [
+                asyncio.create_task(_fetch_one(cap, sub))
+                for cap, _, sub in self._subscriptions
+            ]
+            results = await asyncio.gather(*fetch_tasks, return_exceptions=True)
+
+            # Collect all messages across subscriptions for concurrent processing
+            all_msgs: List[tuple] = []
+            for (cap, subject, sub), msgs in zip(self._subscriptions, results):
+                if isinstance(msgs, Exception):
+                    continue
+                if not msgs:
+                    continue
                 for msg in msgs:
+                    all_msgs.append((cap, msg))
+
+            if not all_msgs:
+                if not self._shutdown_event.is_set():
+                    await asyncio.sleep(1)
+                continue
+
+            # Process messages concurrently, gated by per-stage semaphores
+            _cap_to_stage_sem: Dict[str, str] = {
+                "parsing": "parsing", "chunking": "chunking",
+                "embedding": "embedding", "extraction": "extraction",
+                "graph_writes": "graph_writes",
+                "ingestion.parse": "parsing", "ingestion.chunk": "chunking",
+                "ingestion.embed": "embedding", "ingestion.extract": "extraction",
+                "ingestion.graph": "graph_writes",
+            }
+
+            async def _process_one(cap: str, msg) -> int:
+                stage_key = _cap_to_stage_sem.get(cap, "parsing")
+                sem = self._stage_semaphores.get(stage_key)
+                if sem:
+                    await sem.acquire()
                     self.stats.tasks_received += 1
                     self.stats.last_task_at = time.time()
                     self.stats.last_task_type = cap
@@ -628,7 +1061,6 @@ class IngestionWorker:
                             pass
 
                     # Set telemetry context with task info
-                    ctx_entered = False
                     if HAS_TELEMETRY_CONTEXT:
                         try:
                             set_context(
@@ -638,14 +1070,18 @@ class IngestionWorker:
                                 service=cap,
                                 stage=cap,
                             )
-                            ctx_entered = True
                         except Exception:
                             pass
 
+                    start = time.time()
                     try:
                         task = self._parse_task(msg.data.decode())
                         self._current_task = task.task_id
-                        start = time.time()
+                        # Capture these locally to avoid cross-task races when
+                        # multiple _process_one coroutines run concurrently.
+                        local_investigation_id = task.investigation_id
+                        local_correlation_id = task.correlation_id
+                        local_source_stage = task.source_stage
 
                         result_data = await self.executor.execute(
                             capability=task.capability,
@@ -665,7 +1101,12 @@ class IngestionWorker:
                         )
 
                         await msg.ack()
-                        await self._publish_result(result)
+                        await self._publish_result(
+                            result,
+                            investigation_id=local_investigation_id,
+                            correlation_id=local_correlation_id,
+                            source_stage=local_source_stage,
+                        )
 
                         self.stats.tasks_succeeded += 1
                         self.stats.last_task_status = "ok"
@@ -674,6 +1115,22 @@ class IngestionWorker:
 
                         if reg is not None:
                             reg.task_completed(cap, True, elapsed)
+
+                        # Record item-level throughput on the ingestion Prometheus gauges
+                        _cap_to_stage = {"parsing": "parsing", "extraction": "extraction",
+                                         "embedding": "embedding", "graph_writes": "graph_writes"}
+                        _stage = _cap_to_stage.get(cap)
+                        if _stage:
+                            try:
+                                from oracle.ingestion.metrics import get_metrics_collector as _get_ingest
+                                _item_count = 1
+                                if cap == "extraction":
+                                    _item_count = result_data.get("extracted", 0)
+                                elif cap == "embedding":
+                                    _item_count = result_data.get("embedded", 0)
+                                _get_ingest().record_throughput(_stage, _item_count, elapsed)
+                            except Exception:
+                                pass  # best-effort: never fail a task over metrics
 
                     except Exception as exc:
                         logger.error("task_failed cap=%s: %s", cap, exc, exc_info=True)
@@ -689,7 +1146,7 @@ class IngestionWorker:
                                 payload={},
                             )
 
-                        elapsed_failed = time.time() - start if 'start' in dir() else 0
+                        elapsed = time.time() - start
                         result = IngestionResult(
                             task_id=task.task_id,
                             capability=cap,
@@ -699,13 +1156,18 @@ class IngestionWorker:
                             worker_id=self.worker_id,
                             started_at=time.time(),
                             finished_at=time.time(),
-                            duration_seconds=elapsed_failed,
+                            duration_seconds=elapsed,
                         )
-                        await self._publish_result(result)
+                        await self._publish_result(
+                            result,
+                            investigation_id=getattr(task, 'investigation_id', ''),
+                            correlation_id=getattr(task, 'correlation_id', ''),
+                            source_stage=getattr(task, 'source_stage', ''),
+                        )
 
                         if reg is not None:
                             error_type = type(exc).__name__
-                            reg.task_completed(cap, False, elapsed_failed)
+                            reg.task_completed(cap, False, elapsed)
                             reg.task_failed(cap, error_type)
 
                         try:
@@ -720,11 +1182,23 @@ class IngestionWorker:
                                 reg.active_tasks_dec(cap)
                             except Exception:
                                 pass
+                        if sem:
+                            sem.release()
 
-                    processed += 1
+                    return 1
+
+            tasks = [asyncio.create_task(_process_one(cap, msg)) for cap, msg in all_msgs]
+            for t in tasks:
+                self._background_tasks.add(t)
+                t.add_done_callback(self._background_tasks.discard)
+            processed = len(tasks)
 
             if processed == 0 and not self._shutdown_event.is_set():
                 await asyncio.sleep(1)
+            elif len(self._background_tasks) >= self._max_background:
+                # Back-pressure: wait briefly for some tasks to drain before
+                # fetching more so we don't accumulate unbounded tasks.
+                await asyncio.sleep(0.1)
 
         await self.shutdown()
 
@@ -732,31 +1206,76 @@ class IngestionWorker:
 
     def _parse_task(self, raw: str) -> IngestionTask:
         data = json.loads(raw)
+        metadata = data.get("metadata", {})
         return IngestionTask(
             task_id=data.get("task_id", str(uuid.uuid4())),
             capability=data.get("capability", "unknown"),
             payload=data.get("payload", {}),
+            investigation_id=data.get("investigation_id", ""),
+            correlation_id=data.get("correlation_id", ""),
+            source_stage=metadata.get("source_stage", ""),
             source=data.get("source", "unknown"),
             created_at=data.get("created_at", time.time()),
             priority=data.get("priority", 0),
         )
 
-    async def _publish_result(self, result: IngestionResult) -> None:
-        payload = json.dumps({
+    async def _publish_result(
+        self, result: IngestionResult,
+        investigation_id: str = "",
+        correlation_id: str = "",
+        source_stage: str = "",
+    ) -> None:
+        """Publish result as TaskResultMessage so PipelineRouter can consume it.
+
+        investigation_id, correlation_id, and source_stage are passed explicitly
+        to avoid cross-task races when multiple _process_one coroutines run
+        concurrently.
+        """
+        import time as _time
+
+        capability = result.capability
+
+        # Map capability name to stage name for router routing
+        _cap_to_stage = {
+            "parsing": "parse", "chunking": "chunk",
+            "embedding": "embed", "extraction": "extract",
+            "graph_writes": "graph",
+            # Long-form names from dispatcher
+            "ingestion.parse": "parse", "ingestion.chunk": "chunk",
+            "ingestion.embed": "embed", "ingestion.extract": "extract",
+            "ingestion.graph": "graph",
+        }
+        if not source_stage:
+            source_stage = _cap_to_stage.get(capability, capability)
+
+        # Extract file_path from result data if present (every stage includes it)
+        file_path = result.data.get("file_path", "")
+        metadata = {
+            "source_stage": source_stage,
+            "capability": capability,
+            "worker_id": result.worker_id,
+            "file_path": file_path,
+        }
+
+        trm = {
+            "correlation_id": correlation_id,
+            "investigation_id": investigation_id,
             "task_id": result.task_id,
-            "capability": result.capability,
-            "success": result.success,
-            "data": result.data,
+            "status": "success" if result.success else "failure",
+            "result": result.data,
             "error": result.error,
             "worker_id": result.worker_id,
-            "started_at": result.started_at,
-            "finished_at": result.finished_at,
-            "duration_seconds": result.duration_seconds,
-        }).encode()
+            "duration_ms": result.duration_seconds * 1000,
+            "completed_at": _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime(_time.time())),
+            "metadata": metadata,
+        }
 
-        subject = f"{NATS_RESULTS_SUBJECT}{result.task_id}"
+        # Publish to oracle.results.<investigation_id> so PipelineRouter sees it
+        subject = f"oracle.results.{investigation_id}" if investigation_id else f"oracle.results.{result.task_id}"
+        payload = json.dumps(trm).encode()
         await self.js.publish(subject=subject, payload=payload, timeout=10)
-        logger.debug("result_published task_id=%s subject=%s", result.task_id, subject)
+        logger.debug("result_published task_id=%s subject=%s stage=%s",
+                     result.task_id, subject, source_stage)
 
     def _schedule_shutdown(self) -> None:
         logger.info("shutdown_signalled")
@@ -835,14 +1354,74 @@ class IngestionWorker:
             "gpus": gpus,
         }
 
+    def _gather_stage_progress(self) -> dict:
+        """Gather progress info for active pipeline stages from internal state."""
+        try:
+            from oracle.ingestion.metrics import get_metrics_collector as _get_ingest
+            collector = _get_ingest()
+            throughput = collector.get_throughput_rates()
+            queue_sizes = getattr(collector, '_queue_sizes', {})
+        except Exception:
+            throughput = {}
+            queue_sizes = {}
+
+        stages = {}
+        for stage_name in ("parsing", "chunking", "embedding", "extraction", "graph_writes"):
+            stages[stage_name] = {
+                "rate_per_sec": throughput.get(f"{stage_name}_per_sec", 0.0),
+                "queue_depth": queue_sizes.get(stage_name, 0),
+            }
+        # Add task totals from stats for done/total estimation
+        s = self.stats.as_dict() if hasattr(self.stats, "as_dict") else {}
+        stages["_meta"] = {
+            "tasks_received": s.get("tasks_received", 0),
+            "tasks_succeeded": s.get("tasks_succeeded", 0),
+            "tasks_failed": s.get("tasks_failed", 0),
+            "current_task": self._current_task,
+        }
+        return stages
+
+    def _gather_chunk_stats(self) -> dict:
+        """Gather aggregated chunk statistics."""
+        try:
+            from oracle.ingestion.metrics import get_metrics_collector as _get_ingest
+            collector = _get_ingest()
+            throughput = collector.get_throughput_rates()
+        except Exception:
+            throughput = {}
+        return {
+            "chunks_per_sec": throughput.get("chunking_per_sec", 0.0),
+            "total_chunks_estimate": 0,  # updated by pipeline stages
+        }
+
+    def _gather_entity_stats(self) -> dict:
+        """Gather aggregated entity extraction statistics."""
+        try:
+            from oracle.ingestion.metrics import get_metrics_collector as _get_ingest
+            collector = _get_ingest()
+            throughput = collector.get_throughput_rates()
+        except Exception:
+            throughput = {}
+        return {
+            "entities_per_sec": throughput.get("extraction_per_sec", 0.0),
+            "total_entities_estimate": 0,  # updated by pipeline stages
+        }
+
     async def _push_telemetry_loop(self) -> None:
         import httpx
-        coordinator_url = os.getenv("ORACLE_COORDINATOR_URL", "http://localhost:8010")
-        url = f"{coordinator_url.rstrip('/')}/api/v1/workers/heartbeat"
+        if not self._telemetry_urls:
+            return
 
         while not self._shutdown_event.is_set():
+            delivered = False
+            last_error: Optional[str] = None
+            consecutive_failures = getattr(self, "_telemetry_failures", 0)
             try:
                 host_metrics = self._gather_host_metrics()
+                # Gather detailed stage progress and stats
+                stage_progress = self._gather_stage_progress()
+                chunk_stats = self._gather_chunk_stats()
+                entity_stats = self._gather_entity_stats()
                 payload = {
                     "worker_id": self.worker_id,
                     "capabilities": sorted(list(self.capabilities)),
@@ -851,11 +1430,40 @@ class IngestionWorker:
                     "pid": os.getpid(),
                     "stats": self.stats.as_dict(),
                     "host_metrics": host_metrics,
+                    "gpu_detailed": host_metrics.get("gpus", []),
+                    "stage_progress": stage_progress,
+                    "chunk_stats": chunk_stats,
+                    "entity_stats": entity_stats,
                 }
-                async with httpx.AsyncClient() as client:
-                    response = await client.post(url, json=payload, timeout=2.0)
-                    if response.status_code != 200:
-                        logger.warning("push_telemetry_failed status_code=%d", response.status_code)
+                # Attach ingestion throughput rates from the Prometheus-backed collector
+                try:
+                    from oracle.ingestion.metrics import get_metrics_collector as _get_ingest
+                    payload["throughput_rates"] = _get_ingest().get_throughput_rates()
+                except Exception:
+                    pass
+                proxy = os.getenv("TAILSCALE_SOCKS5_PROXY", None)
+                async with httpx.AsyncClient(proxy=proxy) as client:
+                    for url in self._telemetry_urls:
+                        try:
+                            response = await client.post(url, json=payload, timeout=2.0)
+                            if response.status_code == 200:
+                                delivered = True
+                                self._telemetry_failures = 0
+                                break
+                            last_error = f"status_code={response.status_code} url={url}"
+                        except Exception as e:
+                            last_error = f"url={url} detail={e}"
+                if not delivered and last_error:
+                    consecutive_failures += 1
+                    self._telemetry_failures = consecutive_failures
+                    if consecutive_failures >= 3:
+                        logger.warning(
+                            "telemetry_push_disabled reason=coordinator_unreachable attempts=%d last_error=%s",
+                            consecutive_failures,
+                            last_error,
+                        )
+                        return
+                    logger.warning("push_telemetry_error attempt=%d %s", consecutive_failures, last_error)
             except Exception as e:
                 logger.warning("push_telemetry_error detail=%s", str(e))
 
@@ -864,8 +1472,34 @@ class IngestionWorker:
             except asyncio.CancelledError:
                 break
 
+    def _resolve_telemetry_urls(self) -> List[str]:
+        coordinator_url = os.getenv("ORACLE_COORDINATOR_URL", "").strip()
+        if not coordinator_url:
+            return []
+
+        primary = f"{coordinator_url.rstrip('/')}/api/v1/workers/heartbeat"
+        urls = [primary]
+
+        # Docker fallback only when SOCKS5 proxy isn't available;
+        # with the proxy, host.docker.internal won't resolve inside the Tailscale container.
+        if os.path.exists("/.dockerenv") and not os.getenv("TAILSCALE_SOCKS5_PROXY"):
+            parsed = urlparse(primary)
+            if parsed.hostname and parsed.hostname != "host.docker.internal":
+                fallback = parsed._replace(netloc=f"host.docker.internal:{parsed.port or 8010}")
+                urls.append(urlunparse(fallback))
+
+        # Preserve order, drop duplicates.
+        seen: set[str] = set()
+        deduped: List[str] = []
+        for url in urls:
+            if url not in seen:
+                seen.add(url)
+                deduped.append(url)
+        return deduped
+
     async def shutdown(self) -> None:
-        logger.info("worker_shutting_down worker_id=%s", self.worker_id)
+        logger.info("worker_shutting_down worker_id=%s background_tasks=%d",
+                     self.worker_id, len(self._background_tasks))
 
         if self._telemetry_task:
             self._telemetry_task.cancel()
@@ -874,6 +1508,22 @@ class IngestionWorker:
             except Exception:
                 pass
             self._telemetry_task = None
+
+        # Wait for in-flight processing tasks to complete (with timeout)
+        if self._background_tasks:
+            # Cancel remaining tasks to speed shutdown
+            for t in self._background_tasks:
+                if not t.done():
+                    t.cancel()
+            try:
+                await asyncio.wait_for(
+                    asyncio.gather(*self._background_tasks, return_exceptions=True),
+                    timeout=10,
+                )
+            except (asyncio.TimeoutError, Exception):
+                logger.warning("shutdown_task_drain_timeout remaining=%d",
+                              sum(1 for t in self._background_tasks if not t.done()))
+            self._background_tasks.clear()
 
         for _, _, sub in self._subscriptions:
             try:
@@ -919,7 +1569,7 @@ async def main_async() -> None:
 
     ap = argparse.ArgumentParser(description="ORACLE Ingestion Worker")
     ap.add_argument("--nats-url", default=DEFAULT_NATS_URL)
-    ap.add_argument("--capabilities", default=os.getenv("ORACLE_CAPABILITIES"))
+    ap.add_argument("--capabilities", default=os.getenv("ORACLE_WORKER_CAPABILITIES") or os.getenv("ORACLE_CAPABILITIES"))
     ap.add_argument("--worker-id", default=DEFAULT_WORKER_ID or None)
     ap.add_argument("--health-port", type=int, default=DEFAULT_HEALTH_PORT)
     ap.add_argument("--qdrant-url", default=DEFAULT_QDRANT_URL)

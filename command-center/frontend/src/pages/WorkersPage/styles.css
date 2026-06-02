@@ -440,6 +440,36 @@
   font-family: var(--mono);
 }
 
+/* Worker throughput stats */
+.worker-throughput {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.worker-throughput-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  background: var(--bg-tertiary);
+  border-radius: 12px;
+  font-size: 0.62rem;
+  font-family: var(--mono);
+}
+
+.worker-throughput-val {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.worker-throughput-unit {
+  opacity: 0.7;
+}
+
 /* ── Abandoned Tasks ──────────────────────────────────────────── */
 .abandoned-section {
   margin-top: var(--space-4);

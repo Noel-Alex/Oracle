@@ -10,7 +10,7 @@ ORACLE Workers ──> /metrics (Prometheus format) ──> Prometheus ──> G
                    /logs   (stdout JSON)          ──> Log aggregation (optional)
 Pool Manager     ──> /metrics                     ──> Prometheus
                    health probes                  ──> registry + dead detection
-Infra Services   ──> NATS /varz, Neo4j            ──> Prometheus scrape targets
+Infra Services   ──> NATS /varz, FalkorDB         ──> Prometheus scrape targets
 ```
 
 ## 1. Structured Logging
@@ -96,8 +96,8 @@ journalctl -u oracle-worker | grep '"trace_id":"a1b2c3"'
 | `nats_consume_latency_ms` | Histogram | NATS consume-to-ack latency |
 | `qdrant_write_latency_ms` | Histogram | Qdrant upsert latency |
 | `qdrant_query_latency_ms` | Histogram | Qdrant query latency |
-| `neo4j_write_latency_ms` | Histogram | Neo4j write latency |
-| `neo4j_query_latency_ms` | Histogram | Neo4j query latency |
+| `falkordb_write_latency_ms` | Histogram | FalkorDB write latency |
+| `falkordb_query_latency_ms` | Histogram | FalkorDB query latency |
 | `langgraph_checkpoint_latency_ms` | Histogram | LangGraph checkpoint save latency |
 | `worker_heartbeat_age_seconds` | Gauge | Seconds since last heartbeat |
 | `gpu_vram_used_bytes` | Gauge | GPU VRAM usage (by gpu_id) |

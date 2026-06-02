@@ -12,18 +12,20 @@ If you are running on a single GPU host, the simplest setup is to start the GPU 
 
 ```bash
 # On the controller node (GPU-capable)
-docker compose --profile gpu up -d tei-emb gliner
+docker compose --profile gpu up -d tei-emb gliner coref relex
 
 # Then start the CPU worker (or a GPU worker if you prefer)
 docker compose up -d worker
 ```
 
-If your GPU has 12GB+ VRAM and you want both TEI and GLiNER on the same GPU:
+If your GPU has 12GB+ VRAM and you want all GPU services on the same GPU:
 
 ```bash
-# Use a single GPU worker that does everything
-docker compose --profile gpu up -d tei-emb gliner worker
+# All GPU services (~7.8GB total)
+docker compose --profile gpu up -d tei-emb gliner coref relex worker
 ```
+
+GPU memory budget (12GB card): TEI ~2GB, GLiNER-bi ~370MB, F-COREF ~500MB, Relex ~3GB. For 8GB VRAM, drop `coref` first (least critical). vLLM is deprecated and should not be started unless explicitly needed for fallback testing.
 
 ---
 
@@ -35,12 +37,14 @@ docker compose --profile gpu up -d tei-emb gliner worker
 |-----------|-----------------|------------------|------------------|
 | postgres | yes | no | no |
 | nats | yes | no | no |
-| neo4j | yes | no | no |
+| falkordb | yes | no | no |
 | qdrant | yes | no | no |
 | litellm | yes | no | no |
 | tei-emb | optional | yes | no |
 | gliner | optional | yes | no |
 | oracle-worker | no | yes | yes |
+| coref (pronoun resolution) | no | yes | no |
+| relex (inline RE) | no | yes | no |
 
 ### Step 1: controller node setup
 
@@ -113,9 +117,10 @@ Workers declare capabilities in `ORACLE_CAPABILITIES`. The dispatcher routes tas
 | `parsing` | Parse documents into raw text | no |
 | `embedding` | Generate vector embeddings | yes (big speedup) |
 | `extraction` | Run GLiNER2 for named entities | yes (required) |
-| `graph_writes` | Write to Neo4j | no |
+| `graph_writes` | Write to FalkorDB knowledge graph | no |
 | `reporting` | Generate reports | no |
 | `gpu_extraction` | Combined extraction + embedding | yes |
+| `graph_enrichment` | (deprecated) post-hoc Relex enrichment — gated behind `ORACLE_ENABLE_DEPRECATED_ENRICHMENT=1`. Relations now extracted inline during extraction phase | yes (requires relex) |
 
 ---
 
@@ -147,6 +152,52 @@ docker stop $(docker ps -q --filter "name=oracle-worker-")
 ```
 
 ---
+
+## Relation Extraction (Inline Relex)
+
+Relation extraction now runs **inline** during the standard extraction phase. After GLiNER extracts entities from a chunk, `ExtractResultHandler` immediately calls GLiNER-Relex to extract typed relationships — no separate post-hoc enrichment worker needed. Pattern-based relationships and Relex relationships are merged in `dispatcher._merge_relationships()` before writing to FalkorDB.
+
+### How it works
+
+1. Worker picks up an extraction task (standard `extraction` capability)
+2. GLiNER extracts entities from each chunk
+3. `ExtractResultHandler` calls Relex API (`:8004`) inline — sends entity pairs with context, receives typed relationships (WORKS_FOR, FOUNDED, LOCATED_IN, etc.) in a single forward pass
+4. `dispatcher._merge_relationships()` merges pattern-inferred relationships with Relex relationships
+5. All typed edges written to FalkorDB in the same graph-write pass
+
+**No capability flag needed** — relation extraction is automatic when `relex` is running and `ORACLE_RELEX_URL` is set. The `graph_enrichment` capability is deprecated and only honored when `ORACLE_ENABLE_DEPRECATED_ENRICHMENT=1`.
+
+### Configuration
+
+```bash
+ORACLE_RELEX_URL=http://localhost:8004                # Relex API endpoint
+ORACLE_RELEX_ENTITY_THRESHOLD=0.3                     # Minimum entity confidence
+ORACLE_RELEX_RELATION_THRESHOLD=0.5                   # Minimum relation confidence
+```
+
+### Testing
+
+```bash
+# Full Relex integration test suite (health, accuracy 68%, throughput 317 rel/sec)
+python tests/test_relex_enrichment.py
+```
+
+### Deprecated: post-hoc enrichment worker
+
+A dedicated enrichment-only worker using the `graph_enrichment` capability is deprecated. The following pattern is gated behind `ORACLE_ENABLE_DEPRECATED_ENRICHMENT=1`:
+
+```bash
+# DEPRECATED — do not use in new deployments
+docker run -d \
+  --name oracle-worker-enrich \
+  --env-file .env \
+  -e ORACLE_WORKER_ID=enrich-1 \
+  -e ORACLE_NATS_URL=nats://<controller-ip>:4222 \
+  -e ORACLE_CAPABILITIES=graph_enrichment \
+  -e ORACLE_ENABLE_DEPRECATED_ENRICHMENT=1 \
+  -e ORACLE_RELEX_URL=http://<relex-host>:8004 \
+  oracle-worker:latest
+```
 
 ## Monitoring workers
 
@@ -198,4 +249,4 @@ Pre-configured dashboards:
 
 ---
 
-*Last updated: 2026-05-17*
+*Last updated: 2026-05-31*

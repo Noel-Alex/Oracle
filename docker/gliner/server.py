@@ -1,27 +1,43 @@
 #!/usr/bin/env python3
 """
-GLiNER2 GPU Inference Server — memory-optimised (fp16)
+GLiNER GPU Inference Server — joint-encoder (fp16)
 Serves REST API on port 8001 for entity extraction.
-Rewritten for minimal GPU footprint (~2 GB).
+
+Uses the unified model.inference() API compatible with both joint-encoder
+(urchade/gliner_multi-v2.1) and bi-encoder models.
 """
 
 import os
-import time
 import gc
 import torch
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
-from pydantic import BaseModel
 from typing import List, Optional
-from gliner import GLiNER
 
 # ── Environment ──
 MODEL_NAME = os.environ.get("GLINER_MODEL", "urchade/gliner_multi-v2.1")
 HOST = os.environ.get("GLINER_HOST", "0.0.0.0")
 PORT = int(os.environ.get("GLINER_PORT", "8001"))
+MAX_LEN = int(os.environ.get("GLINER_MAX_LEN", "384"))
+INTERNAL_BATCH = int(os.environ.get("GLINER_INTERNAL_BATCH", "64"))
+THRESHOLD = float(os.environ.get("GLINER_THRESHOLD", "0.5"))
 
 model = None
 model_labels = None
+
+
+def _is_noise_span(text: str) -> bool:
+    """Filter single punctuation chars, whitespace, and single-letter spans."""
+    stripped = text.strip()
+    if not stripped:
+        return True
+    if len(stripped) <= 1 and not stripped.isalnum():
+        return True
+    if len(stripped) == 1 and stripped.isalpha():
+        return True
+    if all(not c.isalnum() for c in stripped):
+        return True
+    return False
 
 
 # ── FastAPI app ──
@@ -33,16 +49,25 @@ async def lifespan(app: FastAPI):
     device = "cuda" if torch.cuda.is_available() else "cpu"
     print(f"[GLiNER] Loading model: {MODEL_NAME} (device={device})")
 
+    # Try Flash Attention 2 for faster long-context processing
     try:
-        # Attempt fp16 loading via transformers AutoModel kwarg
-        model = GLiNER.from_pretrained(MODEL_NAME, torch_dtype=torch.float16)
+        from gliner import GLiNER
+        model = GLiNER.from_pretrained(
+            MODEL_NAME,
+            _attn_implementation="flash_attention_2",
+        )
+        print("[GLiNER] Model loaded with Flash Attention 2")
+    except Exception:
+        from gliner import GLiNER
+        model = GLiNER.from_pretrained(MODEL_NAME)
+
+    try:
+        model = model.half().to(device)
         print("[GLiNER] Model loaded in fp16")
     except Exception as exc:
-        print(f"[GLiNER] fp16 load failed ({exc}), falling back to fp32 + .half()")
-        model = GLiNER.from_pretrained(MODEL_NAME)
-        model = model.half()  # convert in-place
+        print(f"[GLiNER] fp16 load failed ({exc}), trying fp32")
+        model = model.to(device)
 
-    model = model.to(device)
     model.eval()
 
     if device == "cuda":
@@ -51,7 +76,7 @@ async def lifespan(app: FastAPI):
         allocated = torch.cuda.memory_allocated() / 1024**2
         print(f"[GLiNER] GPU memory after load: {allocated:.1f} MB")
 
-    # default label set
+    # Default label set
     model_labels = [
         "person", "organization", "location", "event", "date", "time",
         "money", "percent", "product", "work_of_art", "law", "language",
@@ -60,7 +85,7 @@ async def lifespan(app: FastAPI):
 
     yield
 
-    # shutdown
+    # Shutdown
     del model
     gc.collect()
     if torch.cuda.is_available():
@@ -68,32 +93,6 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="GLiNER Entity Extraction Server", lifespan=lifespan)
-
-
-# ── Pydantic models ──
-
-class EntityRequest(BaseModel):
-    text: str
-    labels: Optional[List[str]] = None
-    threshold: float = 0.5
-
-
-class EntityResponse(BaseModel):
-    text: str
-    label: str
-    start: int
-    end: int
-    score: float
-
-
-class BatchEntityRequest(BaseModel):
-    texts: List[str]
-    labels: Optional[List[str]] = None
-    threshold: float = 0.5
-
-
-class BatchResult(BaseModel):
-    entities: List[dict]
 
 
 # ── Endpoints ──
@@ -113,77 +112,64 @@ async def model_info():
     }
 
 
-@app.post("/predict", response_model=List[EntityResponse])
-async def predict(req: EntityRequest):
-    results = model.predict_entities(req.text, req.labels or model_labels, threshold=req.threshold)
+@app.post("/predict")
+async def predict(req: dict):
+    """
+    Single-text entity extraction using unified inference() API.
+    Returns list of entities.
+    """
+    labels = req.get("labels", model_labels)
+    threshold = req.get("threshold", THRESHOLD)
+    text = req.get("text", "")
+
+    if not text:
+        return []
+
+    results = model.inference(
+        text, labels, flat_ner=True, threshold=threshold,
+    )
+
     return [
-        EntityResponse(
-            text=e["text"],
-            label=e["label"].lower(),
-            start=e["start"],
-            end=e["end"],
-            score=e["score"],
-        )
-        for e in results
+        {"text": e["text"], "label": e["label"].lower(),
+         "start": e["start"], "end": e["end"],
+         "score": e["score"]}
+        for e in (results[0] if isinstance(results, list) and results else [])
+        if not _is_noise_span(e["text"])
     ]
 
 
-@app.post("/predict_batch", response_model=dict)
-async def predict_batch(req: BatchEntityRequest):
-    labels = req.labels or model_labels
-    
-    # Use model.inference for high-throughput batching on GPU
-    inference_results = model.inference(req.texts, labels, threshold=req.threshold, batch_size=256)
-    
-    batch_results = []
-    for results in inference_results:
-        batch_results.append(
-            {
-                "entities": [
-                    {
-                        "text": e["text"],
-                        "label": e["label"].lower(),
-                        "start": e["start"],
-                        "end": e["end"],
-                        "score": e["score"],
-                    }
-                    for e in results
-                ]
-            }
-        )
-
-    # Clean GPU cache after batch processing
-    if torch.cuda.is_available():
-        torch.cuda.synchronize()
-        torch.cuda.empty_cache()
-
-    return {"results": batch_results}
-
-
-@app.post("/extract", response_model=dict)
-async def extract(req: dict):
+@app.post("/predict_batch")
+async def predict_batch(req: dict):
     """
-    Handles both single-text and batch-text requests.
-    Returns {"results": [{"entities": [...]}]} for compatibility
-    with the benchmark and E2E test suites.
+    Batch entity extraction using unified inference() API.
+    Returns {"results": [{"entities": [...]}]}.
     """
     device = "cuda" if torch.cuda.is_available() else "cpu"
     labels = req.get("labels", model_labels)
-    threshold = req.get("threshold", 0.5)
+    threshold = req.get("threshold", THRESHOLD)
+    texts = req.get("texts", [])
 
-    if "texts" in req:
-        # Batch mode using model.inference for parallel GPU execution
-        texts = req["texts"]
-        inference_results = model.inference(texts, labels, threshold=threshold, batch_size=256)
-        
-        batch_results = []
-        for results in inference_results:
-            batch_results.append({
+    if not texts:
+        return {"results": []}
+
+    all_results = []
+
+    # Process in memory-safe sub-batches
+    for sub_start in range(0, len(texts), INTERNAL_BATCH):
+        sub_texts = texts[sub_start:sub_start + INTERNAL_BATCH]
+        batch_results = model.inference(
+            sub_texts, labels, flat_ner=True,
+            threshold=threshold, batch_size=len(sub_texts),
+        )
+
+        for results in batch_results:
+            all_results.append({
                 "entities": [
                     {"text": e["text"], "label": e["label"].lower(),
                      "start": e["start"], "end": e["end"],
                      "score": e["score"]}
                     for e in results
+                    if not _is_noise_span(e["text"])
                 ]
             })
 
@@ -191,21 +177,61 @@ async def extract(req: dict):
             torch.cuda.synchronize()
             torch.cuda.empty_cache()
 
-        return {"results": batch_results}
+    return {"results": all_results}
+
+
+@app.post("/extract")
+async def extract(req: dict):
+    """
+    Unified batch extraction endpoint — compat with benchmark/E2E tests.
+
+    Accepts: {"texts": [...], "labels": [...], "threshold": N}
+    Returns: {"results": [{"entities": [{text, label, start, end, score}]}]}
+    """
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    labels = req.get("labels", model_labels)
+    threshold = req.get("threshold", THRESHOLD)
+
+    if "texts" in req:
+        texts = req["texts"]
+        all_results = []
+
+        for sub_start in range(0, len(texts), INTERNAL_BATCH):
+            sub_texts = texts[sub_start:sub_start + INTERNAL_BATCH]
+            batch_results = model.inference(
+                sub_texts, labels, flat_ner=True,
+                threshold=threshold, batch_size=len(sub_texts),
+            )
+
+            for results in batch_results:
+                all_results.append({
+                    "entities": [
+                        {"text": e["text"], "label": e["label"].lower(),
+                         "start": e["start"], "end": e["end"],
+                         "score": e["score"]}
+                        for e in results
+                        if not _is_noise_span(e["text"])
+                    ]
+                })
+
+            if device == "cuda":
+                torch.cuda.synchronize()
+                torch.cuda.empty_cache()
+
+        return {"results": all_results}
     else:
-        # Single-text mode (E2E manual test)
         text = req.get("text", "")
-        results = model.predict_entities(text, labels, threshold=threshold)
-        return {
-            "results": [{
-                "entities": [
-                    {"text": e["text"], "label": e["label"].lower(),
-                     "start": e["start"], "end": e["end"],
-                     "score": e["score"]}
-                    for e in results
-                ]
-            }]
-        }
+        results = model.inference(
+            text, labels, flat_ner=True, threshold=threshold,
+        )
+        entities = [
+            {"text": e["text"], "label": e["label"].lower(),
+             "start": e["start"], "end": e["end"],
+             "score": e["score"]}
+            for e in (results[0] if isinstance(results, list) and results else [])
+            if not _is_noise_span(e["text"])
+        ]
+        return {"results": [{"entities": entities}]}
 
 
 if __name__ == "__main__":

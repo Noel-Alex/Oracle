@@ -584,6 +584,24 @@ class ContractMetricsCollector:
             self.record_error(stage=stage, error_type=operation)
             raise
 
+    # -- Throughput rates --
+
+    def get_throughput_rates(self) -> Dict[str, float]:
+        """Return current per-stage throughput rates (items/sec) from the
+        most recent measurement window for each stage.
+
+        Returns a flat dict keyed like ``parsing_per_sec``, ``chunking_per_sec``,
+        ``embedding_per_sec``, ``extraction_per_sec`` — always includes all
+        known stages, defaulting to 0.0 when no windows exist.
+        """
+        rates: Dict[str, float] = {}
+        all_stages = {"parsing", "chunking", "embedding", "extraction"}
+        for stage in all_stages:
+            window = self._throughput_windows.get(stage, [])
+            rate = round(window[-1]["rate"], 2) if window else 0.0
+            rates[f"{stage}_per_sec"] = rate
+        return rates
+
     # -- Summary --
 
     def get_summary(self) -> Dict[str, Any]:

@@ -1,8 +1,10 @@
 import { useState, useEffect } from 'react';
+import { Scissors, Search, Dna } from 'lucide-react';
 import type { WorkerSnapshot, WorkerInfo, RoleSummary, TopologyLink } from '../../types/workers';
 import { fetchWorkersOverview, getWorkersWsUrl } from '../../api/workers';
 import { useWebSocket } from '../../hooks/useWebSocket';
 import { LoadingSkeleton } from '../../components/empty-states/LoadingSkeleton';
+import { DisconnectedBanner } from '../../components/empty-states/DisconnectedBanner';
 import { WorkerDetailModal } from '../../components/data-display/WorkerDetailModal';
 import './styles.css';
 
@@ -218,7 +220,7 @@ function RoleSummaryBars({ roles }: { roles: RoleSummary[] }) {
 
 function WorkerCard({ worker }: { worker: WorkerInfo }) {
   const status = worker.status.charAt(0).toUpperCase() + worker.status.slice(1);
-  const memPct = Math.min((worker.memory_mb / 16384) * 100, 100);
+  const memPct = Math.min((worker.memory_mb / (worker.ram_total_mb || 16384)) * 100, 100);
 
   return (
     <div className="worker-card-v2" style={{
@@ -275,6 +277,39 @@ function WorkerCard({ worker }: { worker: WorkerInfo }) {
           </div>
         </div>
 
+        {/* Per-worker throughput */}
+        {worker.throughput && (worker.throughput.chunks_per_sec > 0 || worker.throughput.entities_per_sec > 0 || worker.throughput.embeddings_per_sec > 0 || worker.throughput.parsing_per_sec > 0) && (
+          <div className="worker-throughput">
+            {worker.throughput.chunks_per_sec > 0 && (
+              <div className="worker-throughput-item" style={{ color: '#06b6d4' }}>
+                <Scissors size={10} />
+                <span className="worker-throughput-val">{worker.throughput.chunks_per_sec.toFixed(1)}</span>
+                <span className="worker-throughput-unit">ch/s</span>
+              </div>
+            )}
+            {worker.throughput.entities_per_sec > 0 && (
+              <div className="worker-throughput-item" style={{ color: '#f59e0b' }}>
+                <Search size={10} />
+                <span className="worker-throughput-val">{worker.throughput.entities_per_sec.toFixed(1)}</span>
+                <span className="worker-throughput-unit">ent/s</span>
+              </div>
+            )}
+            {worker.throughput.embeddings_per_sec > 0 && (
+              <div className="worker-throughput-item" style={{ color: '#10b981' }}>
+                <Dna size={10} />
+                <span className="worker-throughput-val">{worker.throughput.embeddings_per_sec.toFixed(1)}</span>
+                <span className="worker-throughput-unit">emb/s</span>
+              </div>
+            )}
+            {worker.throughput.parsing_per_sec > 0 && (
+              <div className="worker-throughput-item" style={{ color: '#8b5cf6' }}>
+                <span className="worker-throughput-val">{worker.throughput.parsing_per_sec.toFixed(1)}</span>
+                <span className="worker-throughput-unit">doc/s</span>
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="worker-card-footer">
           <span>Up {formatUptime(worker.uptime_seconds)}</span>
           <span>{worker.tasks_completed} done / {worker.tasks_failed} err</span>
@@ -298,7 +333,7 @@ export function WorkersPage() {
   }, []);
 
   const wsUrl = getWorkersWsUrl();
-  useWebSocket({
+  const { status } = useWebSocket({
     url: wsUrl,
     onMessage: (msg) => {
       if (msg && typeof msg === 'object') {
@@ -308,6 +343,15 @@ export function WorkersPage() {
     },
   });
 
+  // HTTP polling fallback when WS disconnected
+  useEffect(() => {
+    if (status === 'connected') return;
+    const iv = setInterval(() => {
+      fetchWorkersOverview().then(d => { if (d) setData(d); });
+    }, 10000);
+    return () => clearInterval(iv);
+  }, [status]);
+
   const isEmpty = !data || (data.total_workers === 0 && !data.role_summary?.some(r => r.total_count > 0));
 
   if (loading) return <LoadingSkeleton />;
@@ -315,10 +359,10 @@ export function WorkersPage() {
   return (
     <div className="page-content">
       {/* Header */}
-      <div className="workers-header">
-        <div className="workers-header-left">
-          <h2 className="workers-header-title">Worker Pool</h2>
-          <span className="workers-header-subtitle">Swarm-first distributed processing swarm</span>
+      <header className="page-header">
+        <div className="page-header-left">
+          <h1 className="page-hero-title">Worker Pool</h1>
+          <p className="page-hero-subtitle">Swarm-first distributed processing swarm</p>
         </div>
         <div className="workers-header-counters">
           <div className="workers-counter">
@@ -353,7 +397,12 @@ export function WorkersPage() {
             </div>
           )}
         </div>
-      </div>
+      </header>
+
+      {/* Disconnected Banner */}
+      {status === 'disconnected' && (
+        <DisconnectedBanner msg="WebSocket disconnected" reason="Reconnecting — polling HTTP fallback..." />
+      )}
 
       {isEmpty ? (
         <div className="workers-empty animate-in">

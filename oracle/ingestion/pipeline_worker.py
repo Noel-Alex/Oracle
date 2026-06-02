@@ -462,11 +462,15 @@ class ExtractWorker(PipelineWorkerBase):
                                 "chunk_id": result.chunk_id,
                             })
 
+            # Include chunk_texts so the router's ExtractResultHandler
+            # can run pattern-based relationship inference and Relex inline scoring.
+            chunk_texts = payload.get("chunk_texts", {})
             result_data = {
                 "file_path": file_path,
                 "extracted": len(all_entities),
                 "entities": all_entities,
                 "chunk_ids": chunk_ids,
+                "chunk_texts": chunk_texts,
                 "pipeline_context": payload.get("pipeline_context", {}),
             }
 
@@ -478,32 +482,9 @@ class ExtractWorker(PipelineWorkerBase):
                 metadata={"entity_count": len(all_entities)},
             )
 
-            # Publish graph task sequentially
-            if chunk_ids:
-                graph_task = TaskCommandMessage(
-                    correlation_id=f"{cmd.correlation_id}-graph",
-                    investigation_id=cmd.investigation_id,
-                    action=TaskAction.CREATE,
-                    capability="graph_writes",
-                    payload={
-                        "file_path": file_path,
-                        "chunk_ids": chunk_ids,
-                        "entities": all_entities,
-                        "pipeline_context": payload.get("pipeline_context", {}),
-                    },
-                    metadata={
-                        "source_stage": STAGE_EXTRACT,
-                        "file_path": file_path,
-                        "entity_count": len(all_entities),
-                    },
-                )
-                await self.bus.publish_task_command(graph_task)
-
-                await self.ledger.set_stage_status(
-                    file_path=file_path, stage=STAGE_GRAPH,
-                    status=StageStatus.PENDING.value, worker_id=self.worker_id,
-                )
-
+            # Graph tasks are published by the router's ExtractResultHandler
+            # AFTER relationship inference and Relex inline scoring — do NOT
+            # publish graph tasks here; let the result flow through the router.
             await self._publish_result(
                 cmd.correlation_id, cmd.investigation_id, cmd.task_id,
                 "success", result_data,
@@ -790,6 +771,7 @@ class GraphWorker(PipelineWorkerBase):
         file_path = payload.get("file_path", "")
         chunk_ids = payload.get("chunk_ids", [])
         entities = payload.get("entities", [])
+        inferred_relationships = payload.get("inferred_relationships", [])
         doc_meta = payload.get("document_meta", {})
         pipeline_ctx = payload.get("pipeline_context", {})
 
@@ -839,6 +821,7 @@ class GraphWorker(PipelineWorkerBase):
                 document_meta=doc_meta or {},
                 chunks=chunks if chunks else None,
                 entities=entities_to_merge,
+                inferred_relationships=inferred_relationships,
                 provenance=provenance,
                 resolver=self._resolver,
                 postgres_pool=self.ledger._pool,

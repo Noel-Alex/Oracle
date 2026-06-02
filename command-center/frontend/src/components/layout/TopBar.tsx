@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { NavLink } from 'react-router-dom';
+import { Sun, Moon } from 'lucide-react';
 import type { WSStatus } from '../../hooks/useWebSocket';
+import { useTheme } from '../../hooks/useTheme';
 
 interface TopBarProps {
   title: string; // Left for compatibility
@@ -10,6 +12,7 @@ interface TopBarProps {
 
 export function TopBar({ wsStatus }: TopBarProps) {
   const [liveLogEnabled, setLiveLogEnabled] = useState(true);
+  const { theme, toggle } = useTheme();
 
   const handleCmdKClick = () => {
     const event = new KeyboardEvent('keydown', {
@@ -58,8 +61,16 @@ export function TopBar({ wsStatus }: TopBarProps) {
         </NavLink>
       </nav>
 
-      {/* Right: Cmd+K and Live log toggle */}
+      {/* Right: Theme toggle, Cmd+K and Live log toggle */}
       <div className="top-bar-right">
+        <button
+          className="theme-toggle-btn"
+          onClick={toggle}
+          aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
+          title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
+        >
+          {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+        </button>
         <button className="cmd-k-btn" onClick={handleCmdKClick} aria-label="Open command palette">
           <span className="cmd-k-icon">⌘</span>
           <span className="cmd-k-text">K</span>

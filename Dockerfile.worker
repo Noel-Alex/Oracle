@@ -47,9 +47,9 @@ RUN uv pip install --system \
     torch --index-url https://download.pytorch.org/whl/cpu && \
     uv pip install --system \
     pydantic 'pydantic-settings>=2.0' pyyaml 'python-dotenv>=1.0' \
-    aiohttp aiofiles 'httpx>=0.27' \
+    aiohttp aiofiles 'httpx[socks]>=0.27' \
     'nats-py>=2.7' 'structlog>=23.2' \
-    'neo4j>=5.14' 'qdrant-client>=1.7' \
+    'neo4j>=5.14' 'qdrant-client>=1.7' 'falkordb>=0.1' \
     'pymupdf>=1.23' 'python-docx>=1.1' 'pillow>=10' \
     'docling>=0.1' \
     fastapi uvicorn
@@ -96,9 +96,9 @@ RUN uv pip install --system \
     torch --index-url https://download.pytorch.org/whl/cu124 && \
     uv pip install --system \
     pydantic 'pydantic-settings>=2.0' pyyaml 'python-dotenv>=1.0' \
-    aiohttp aiofiles 'httpx>=0.27' \
+    aiohttp aiofiles 'httpx[socks]>=0.27' \
     'nats-py>=2.7' 'structlog>=23.2' \
-    'neo4j>=5.14' 'qdrant-client>=1.7' \
+    'neo4j>=5.14' 'qdrant-client>=1.7' 'falkordb>=0.1' \
     'pymupdf>=1.23' 'python-docx>=1.1' 'pillow>=10' \
     'docling>=0.1' \
     fastapi uvicorn \

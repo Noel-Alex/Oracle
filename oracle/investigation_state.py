@@ -222,6 +222,7 @@ class InvestigationState:
 
     # --- Planning ---
     plan: List[str] = field(default_factory=list)
+    plan_steps: List[Dict[str, Any]] = field(default_factory=list)  # Structured plan with tool specs
 
     # --- Task dispatch ---
     tasks: List[Dict[str, Any]] = field(default_factory=list)
@@ -254,6 +255,18 @@ class InvestigationState:
     thread_id: str = ""         # LangGraph thread_id (deterministic via thread_id_for)
     started_at: float = 0.0
     updated_at: float = 0.0
+
+    # --- Dynamic investigation loop control ---
+    iteration_count: int = 0
+    max_iterations: int = 3
+    evidence_coverage: float = 0.0
+    evidence_gaps: List[str] = field(default_factory=list)
+    next_node: str = ""
+
+    # --- Report output ---
+    report_data: Optional[Dict[str, Any]] = None
+    report_summary: str = ""
+    completed_at: Optional[float] = None
 
     # ------------------------------------------------------------------
     # Helpers (operate on the dataclass, return new dicts for LangGraph

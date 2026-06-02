@@ -129,24 +129,35 @@ function MultiLineChart({ series, width = 600, height = 200, title }: MultiLineC
 export function AnalyticsPage() {
   const [data, setData] = useState<AnalyticsSummary | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [timeWindow, setTimeWindow] = useState<'1h' | '6h' | '24h'>('6h');
 
   useEffect(() => {
-    fetchAnalytics().then(d => { setData(d); setLoading(false); });
+    let cancelled = false;
+    const load = () => {
+      fetchAnalytics()
+        .then(d => { if (!cancelled) { setData(d); setLoading(false); setError(null); } })
+        .catch(() => { if (!cancelled) { setLoading(false); setError('Failed to fetch analytics. Retrying...'); } });
+    };
+    load();
+    const iv = setInterval(load, 5000);
+    return () => { cancelled = true; clearInterval(iv); };
   }, []);
 
   const windowed = useMemo(() => {
     if (!data) return null;
-    const limits: Record<string, number> = { '1h': 12, '6h': 24, '24h': 24 };
-    const count = limits[timeWindow] ?? 24;
-    const slice = (arr: AnalyticsTimeSeriesPoint[]) => arr.slice(-count);
+    const now = Date.now();
+    const windows: Record<string, number> = { '1h': 3_600_000, '6h': 21_600_000, '24h': 86_400_000 };
+    const cutoff = now - (windows[timeWindow] ?? 21_600_000);
+    const filter = (arr: AnalyticsTimeSeriesPoint[]) =>
+      arr.filter(p => new Date(p.timestamp).getTime() >= cutoff);
     return {
-      cpu_usage: slice(data.cpu_usage),
-      memory_usage: slice(data.memory_usage),
-      gpu_usage: slice(data.gpu_usage),
-      network_in: slice(data.network_in),
-      network_out: slice(data.network_out),
-      gpu_temperature: slice(data.gpu_temperature),
+      cpu_usage: filter(data.cpu_usage),
+      memory_usage: filter(data.memory_usage),
+      gpu_usage: filter(data.gpu_usage),
+      network_in: filter(data.network_in),
+      network_out: filter(data.network_out),
+      gpu_temperature: filter(data.gpu_temperature),
       alerts_count: data.alerts_count,
       uptime_hours: data.uptime_hours,
       peak_cpu: data.peak_cpu,
@@ -157,12 +168,87 @@ export function AnalyticsPage() {
     };
   }, [data, timeWindow]);
 
-  if (loading) return (
+  if (loading && !data) return (
     <div className="page-content" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '50vh' }}>
       <BarChart3 size={32} style={{ color: 'var(--text-muted)' }} />
     </div>
   );
-  if (!windowed) return null;
+
+  // Error state — API unreachable
+  if (error && !data) {
+    return (
+      <div className="page-content">
+        <div className="analytics-header animate-in">
+          <div className="analytics-header-left">
+            <h1 className="analytics-title">Analytics</h1>
+          </div>
+        </div>
+        <div className="analytics-collecting animate-in">
+          <AlertCircle size={40} style={{ color: 'var(--error)' }} />
+          <h2 className="analytics-collecting-title">Unable to Load Analytics</h2>
+          <p className="analytics-collecting-msg">{error}</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Show collecting state when no real data has accumulated yet
+  if (data?.collecting) {
+    return (
+      <div className="page-content">
+        <div className="analytics-header animate-in">
+          <div className="analytics-header-left">
+            <h1 className="analytics-title">Analytics</h1>
+          </div>
+        </div>
+        <div className="analytics-collecting animate-in">
+          <div className="analytics-collecting-pulse" />
+          <BarChart3 size={40} style={{ color: 'var(--text-muted)', opacity: 0.5 }} />
+          <h2 className="analytics-collecting-title">Collecting System Metrics</h2>
+          <p className="analytics-collecting-msg">
+            {data.message ?? 'Charts will appear as data accumulates. This may take a few minutes.'}
+          </p>
+          <p className="analytics-collecting-uptime">
+            System uptime: {data.uptime_hours?.toFixed(1) ?? '0'}h
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  // Edge case: data loaded but no time series arrays (shouldn't happen with valid API)
+  if (!windowed || !windowed.cpu_usage.length) {
+    return (
+      <div className="page-content">
+        <div className="analytics-header animate-in">
+          <div className="analytics-header-left">
+            <h1 className="analytics-title">Analytics</h1>
+            <p className="analytics-subtitle">
+              Uptime: {data?.uptime_hours?.toFixed(1) ?? '0'}h
+            </p>
+          </div>
+          <div className="analytics-time-tabs">
+            {(['1h', '6h', '24h'] as const).map(w => (
+              <button
+                key={w}
+                className={`analytics-tab-btn ${timeWindow === w ? 'active' : ''}`}
+                onClick={() => setTimeWindow(w)}
+              >
+                {w}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="analytics-collecting animate-in">
+          <BarChart3 size={40} style={{ color: 'var(--text-muted)', opacity: 0.5 }} />
+          <h2 className="analytics-collecting-title">No Data for Selected Window</h2>
+          <p className="analytics-collecting-msg">
+            No time-series data available for the {timeWindow} window. Try a wider range or wait for metrics to accumulate.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="page-content stagger-children">

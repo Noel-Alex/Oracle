@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
+import useSWR from 'swr';
 import {
   Monitor, Activity, Brain, GitGraph, Bot, Gauge,
 } from 'lucide-react';
@@ -7,45 +8,37 @@ import { Card } from '../../components/layout/Card';
 import { fetchSystemMetrics } from '../../api/system';
 import { fetchIngestionOverview } from '../../api/ingestion';
 import { api } from '../../api/client';
+import type { GraphSummary } from '../../types/graph';
+import type { IngestionSnapshot } from '../../types/ingestion';
+import type { SystemMetrics } from '../../types/system';
+import type { WorkerInfo, WorkerSnapshot } from '../../types/workers';
 import './styles.css';
 
+type LauncherSystemMetrics = SystemMetrics & {
+  uptime_seconds?: number;
+};
+
 export function LauncherPage() {
-  const [metrics, setMetrics] = useState<any>(null);
-  const [ingestion, setIngestion] = useState<any>(null);
-  const [graphSummary, setGraphSummary] = useState<any>(null);
-  const [workers, setWorkers] = useState<any>(null);
+  const { data: metrics } = useSWR<LauncherSystemMetrics | null>('launcher:system', fetchSystemMetrics, { refreshInterval: 5000 });
+  const { data: ingestion } = useSWR<IngestionSnapshot | null>('launcher:ingestion', fetchIngestionOverview, { refreshInterval: 5000 });
+  const { data: graphSummary } = useSWR<GraphSummary | null>(
+    'launcher:graph-summary',
+    () => api.get<GraphSummary>('/api/graph/summary').catch(() => null),
+    { refreshInterval: 5000 },
+  );
+  const { data: workers } = useSWR<WorkerSnapshot | null>(
+    'launcher:workers',
+    () => api.get<WorkerSnapshot>('/api/v1/workers').catch(() => null),
+    { refreshInterval: 5000 },
+  );
 
   // Animated score counter
   const [displayScore, setDisplayScore] = useState(0);
   const prevScoreRef = useRef(0);
 
-  const fetchData = async () => {
-    try {
-      const [sysM, ingM, graphM, workM] = await Promise.all([
-        fetchSystemMetrics(),
-        fetchIngestionOverview(),
-        api.get('/api/graph/summary').catch(() => null),
-        api.get('/api/v1/workers').catch(() => null),
-      ]);
-
-      if (sysM) setMetrics(sysM);
-      if (ingM) setIngestion(ingM);
-      if (graphM) setGraphSummary(graphM);
-      if (workM) setWorkers(workM);
-    } catch (e) {
-      console.error('Failed to fetch launcher page data:', e);
-    }
-  };
-
-  useEffect(() => {
-    fetchData();
-    const interval = setInterval(fetchData, 5000);
-    return () => clearInterval(interval);
-  }, []);
-
   // Compute aggregate system health score
   const getHealthScore = () => {
-    if (!metrics) return 94; // fallback default
+    if (!metrics) return null; // loading
     let score = 100;
 
     // CPU penalty
@@ -57,11 +50,11 @@ export function LauncherPage() {
     if (metrics.memory?.percent > 95) score -= 15;
 
     // GPU penalty
-    if (metrics.gpus?.some((g: any) => g.temperature_c > 75)) score -= 5;
-    if (metrics.gpus?.some((g: any) => g.temperature_c > 85)) score -= 15;
+    if (metrics.gpus?.some((gpu) => gpu.temperature_c > 75)) score -= 5;
+    if (metrics.gpus?.some((gpu) => gpu.temperature_c > 85)) score -= 15;
 
     // Worker errors penalty
-    if (workers?.workers?.some((w: any) => w.status === 'error')) score -= 10;
+    if (workers?.workers?.some((worker) => worker.status === 'dead' || worker.status === 'stopped')) score -= 10;
 
     return Math.max(score, 10);
   };
@@ -70,6 +63,10 @@ export function LauncherPage() {
 
   // Animate score counting up
   useEffect(() => {
+    if (healthScore == null) {
+      setDisplayScore(0);
+      return;
+    }
     const from = prevScoreRef.current;
     const to = healthScore;
     if (from === to) {
@@ -89,7 +86,7 @@ export function LauncherPage() {
     prevScoreRef.current = to;
   }, [healthScore]);
 
-  const activeWorkers = workers?.workers?.filter((w: any) => w.status === 'healthy' || w.status === 'busy').length ?? 0;
+  const activeWorkers = workers?.workers?.filter((worker) => worker.status === 'running' || worker.status === 'busy').length ?? 0;
   const totalWorkers = workers?.workers?.length ?? 0;
 
   const totalNodes = graphSummary?.total_nodes ?? 0;
@@ -147,27 +144,39 @@ export function LauncherPage() {
                 className="heartbeat-progress"
                 stroke="var(--accent)"
                 strokeDasharray={circumference}
-                strokeDashoffset={circumference * (1 - healthScore / 100)}
+                strokeDashoffset={circumference * (1 - (healthScore ?? 0) / 100)}
               />
             </svg>
 
             <div className="heartbeat-score-overlay">
               <span className="heartbeat-score-number animate-count-entrance" style={{ color: 'var(--accent)' }}>
-                Live
+                {healthScore == null ? '—' : 'Live'}
               </span>
-              <span className="heartbeat-score-label">Score: {displayScore}</span>
+              <span className="heartbeat-score-label">Score: {healthScore == null ? '…' : displayScore}</span>
             </div>
           </div>
 
           <div className="heartbeat-details">
-            <h3 className="heartbeat-details-title">WAITING ON RUNTIME TELEMETRY</h3>
+            <h3 className="heartbeat-details-title">
+              {metrics ? 'SYSTEM TELEMETRY ACTIVE' : 'WAITING ON RUNTIME TELEMETRY'}
+            </h3>
             <div className="heartbeat-detail-row">
-              <span className="ws-dot connected heartbeat-detail-dot" style={{ backgroundColor: 'var(--accent)' }} />
-              <span className="heartbeat-detail-text">NATS Stream Reachable</span>
+              <span
+                className="ws-dot heartbeat-detail-dot"
+                style={{ backgroundColor: workers?.workers != null ? 'var(--success)' : 'var(--text-muted)' }}
+              />
+              <span className="heartbeat-detail-text">
+                NATS Stream {workers?.workers != null ? 'Reachable' : 'Unreachable'}
+              </span>
             </div>
             <div className="heartbeat-detail-row">
-              <span className="ws-dot connected heartbeat-detail-dot" style={{ backgroundColor: 'var(--accent)' }} />
-              <span className="heartbeat-detail-text">FalkorDB Graph Connected</span>
+              <span
+                className="ws-dot heartbeat-detail-dot"
+                style={{ backgroundColor: graphSummary !== null ? 'var(--success)' : 'var(--text-muted)' }}
+              />
+              <span className="heartbeat-detail-text">
+                FalkorDB Graph {graphSummary !== null ? 'Connected' : 'Unreachable'}
+              </span>
             </div>
             <div className="heartbeat-detail-row">
               <span className="heartbeat-uptime">
@@ -213,15 +222,15 @@ export function LauncherPage() {
               <div className="triptych-primary-label">Workers Active</div>
             </div>
             <div className="triptych-worker-list">
-              {workers?.workers?.slice(0, 3).map((w: any) => (
-                <div key={w.worker_id} className="triptych-worker-row">
+              {workers?.workers?.slice(0, 3).map((worker: WorkerInfo) => (
+                <div key={worker.worker_id} className="triptych-worker-row">
                   <span
                     className="triptych-worker-dot"
                     style={{
-                      background: w.status === 'healthy' ? 'var(--success)' : w.status === 'busy' ? 'var(--warning)' : 'var(--error)',
+                      background: worker.status === 'running' || worker.status === 'idle' ? 'var(--success)' : worker.status === 'busy' ? 'var(--warning)' : 'var(--error)',
                     }}
                   />
-                  <span className="triptych-worker-name">{(w.name || w.worker_id || 'Worker').slice(0, 12)}</span>
+                  <span className="triptych-worker-name">{(worker.name || worker.worker_id || 'Worker').slice(0, 12)}</span>
                 </div>
               ))}
             </div>

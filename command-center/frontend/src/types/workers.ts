@@ -5,6 +5,16 @@
 export type WorkerRole = 'parser' | 'extractor' | 'embedder' | 'graph-writer' | 'reasoning-worker';
 export type WorkerStatus = 'starting' | 'running' | 'idle' | 'busy' | 'dead' | 'stopped' | 'draining';
 
+export interface WorkerThroughput {
+  chunks_per_sec: number;
+  entities_per_sec: number;
+  embeddings_per_sec: number;
+  parsing_per_sec: number;
+  relations_per_sec: number;
+  graph_writes_per_sec: number;
+  qdrant_writes_per_sec: number;
+}
+
 export interface WorkerInfo {
   worker_id: string;
   name?: string;
@@ -33,6 +43,7 @@ export interface WorkerInfo {
   ip?: string;
   tasks_completed: number;
   tasks_failed: number;
+  throughput?: WorkerThroughput;
 }
 
 export interface RoleSummary {
@@ -87,4 +98,5 @@ export interface WorkerSnapshot {
   registration_events: RegistrationEvent[];
   resource_heatmap: HeatmapCell[];
   abandoned_tasks: AbandonedTask[];
+  aggregate_throughput: WorkerThroughput;
 }

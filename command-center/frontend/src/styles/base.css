@@ -37,12 +37,12 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(38, 22, 27, 0.12);
+  background: var(--border);
   border-radius: var(--radius-sm);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(38, 22, 27, 0.25);
+  background: var(--text-muted);
 }
 
 /* Selection styling */

@@ -275,36 +275,64 @@ class GraphExporter:
     async def _export_filtered(self, f: ExportFilter) -> ExportResult:
         start = time.monotonic()
 
-        # Build and run the appropriate Cypher query
-        node_query, node_params = self._build_node_query(f)
-        edge_query, edge_params = self._build_edge_query(f)
+        # Determine label set from filter
+        if f.label:
+            labels = [f.label]
+        elif f.filter_type == "document":
+            labels = ["Document"]
+        elif f.filter_type == "entity":
+            labels = ["Entity"]
+        elif f.filter_type == "claim":
+            labels = ["Claim"]
+        elif f.filter_type == "investigation":
+            labels = ["Investigation"]
+        else:
+            labels = list(NODE_TYPE_CONFIG.keys())
 
-        # Fetch nodes
-        node_records = await self.driver.run_query(node_query, node_params)
-        if not node_records:
+        # --- Phase 1: count nodes per label (needed for proportional split) ---
+        label_counts: Dict[str, int] = {}
+        for label in labels:
+            if label not in NODE_TYPE_CONFIG:
+                continue
+            try:
+                count_query = f"MATCH (n:{label}) RETURN count(n) AS cnt"
+                records = await self.driver.run_query(count_query, {})
+                cnt = records[0].get("cnt", 0) if records else 0
+                if cnt > 0:
+                    label_counts[label] = cnt
+            except Exception:
+                pass
+
+        total_available = sum(label_counts.values())
+        if total_available == 0:
             logger.info("export_no_nodes filter_type=%s", f.filter_type)
             return ExportResult(
                 nodes=[], links=[],
-                metadata={"filter": f.filter_type, "node_count": 0, "edge_count": 0},
+                metadata={"filter": f.filter_type, "node_count": 0, "edge_count": 0,
+                           "node_types": {}, "edge_types": {}},
             )
 
-        # Build node export list
+        # --- Phase 2: fetch proportional share from each label ---
         nodes = []
         node_ids: Set[str] = set()
-        for rec in node_records:
-            node = self._format_node(rec, f)
-            if node:
-                nodes.append(node)
-                node_ids.add(node["id"])
-
+        for label, cnt in sorted(label_counts.items()):
+            share = max(3, int(f.max_nodes * cnt / total_available))
+            share = min(share, cnt)
+            records = await self._fetch_nodes_for_label(label, share, f)
+            for rec in records or []:
+                node = self._format_node(rec, f)
+                if node:
+                    nodes.append(node)
+                    node_ids.add(node["id"])
+                if len(nodes) >= f.max_nodes:
+                    break
             if len(nodes) >= f.max_nodes:
                 break
 
-        # Fetch edges between the selected nodes
+        # --- Phase 3: fetch edges between selected nodes ---
         link_query, link_params = self._build_link_query(f, node_ids)
         edge_records = await self.driver.run_query(link_query, link_params)
 
-        # Build edge export list
         links = []
         for rec in edge_records or []:
             link = self._format_link(rec)
@@ -314,7 +342,7 @@ class GraphExporter:
                     break
 
         elapsed = (time.monotonic() - start) * 1000
-        truncated = len(node_records) > f.max_nodes or (edge_records and len(links) >= f.max_edges)
+        truncated = len(nodes) >= f.max_nodes or len(links) >= f.max_edges
 
         metadata = {
             "filter": f.filter_type,
@@ -337,125 +365,58 @@ class GraphExporter:
         )
 
         logger.info(
-            "graph_exported nodes=%d edges=%d filter=%s elapsed=%.0fms",
-            len(nodes), len(links), f.filter_type, elapsed,
+            "graph_exported nodes=%d edges=%d filter=%s label_counts=%s elapsed=%.0fms",
+            len(nodes), len(links), f.filter_type, label_counts, elapsed,
         )
         return result
 
-    def _build_node_query(self, f: ExportFilter) -> Tuple[str, Dict[str, Any]]:
-        """Build Cypher query for fetching filtered nodes."""
-        params: Dict[str, Any] = {}
+    async def _fetch_nodes_for_label(
+        self, label: str, limit: int, f: ExportFilter
+    ) -> List[Dict[str, Any]]:
+        """Fetch up to *limit* nodes of a given label, formatted for _format_node."""
+        cfg = NODE_TYPE_CONFIG.get(label)
+        if not cfg:
+            return []
 
-        # Determine which labels to query
-        if f.label:
-            labels = [f.label]
-        elif f.filter_type == "document":
-            labels = ["Document"]
-        elif f.filter_type == "entity":
-            labels = ["Entity"]
-        elif f.filter_type == "claim":
-            labels = ["Claim"]
-        elif f.filter_type == "investigation":
-            labels = ["Investigation"]
-        else:
-            labels = list(NODE_TYPE_CONFIG.keys())
+        id_field = cfg["id_field"]
+        label_field = cfg["label_field"]
 
-        # Build query: each label gets its own MATCH + UNION
-        clauses = []
-        for i, label in enumerate(labels):
-            cfg = NODE_TYPE_CONFIG.get(label)
-            if not cfg:
-                continue
-
-            id_field = cfg["id_field"]
-            label_field = cfg["label_field"]
-
-            clause = f"MATCH (n:{label})"
-
-            conditions = []
-
-            # Filter by specific ID
-            if f.filter_id and i == 0:
-                param_name = f"filter_id_{i}"
-                conditions.append(f"n.{id_field} = ${param_name}")
-                params[param_name] = f.filter_id
-
-            # Time range filter (on ingested_at or created_at)
-            if f.time_start:
-                conditions.append("n.ingested_at >= $time_start OR n.created_at >= $time_start")
-                params["time_start"] = f.time_start
-            if f.time_end:
-                conditions.append("n.ingested_at <= $time_end OR n.created_at <= $time_end")
-                params["time_end"] = f.time_end
-
-            # PageRank filter
-            if f.min_pagerank is not None:
-                conditions.append("n.pagerank >= $min_pagerank")
-                params["min_pagerank"] = f.min_pagerank
-
-            # Community filter
-            if f.community_id is not None:
-                conditions.append("n.community = $community_id")
-                params["community_id"] = f.community_id
-
-            if conditions:
-                clause += " WHERE " + " AND ".join(conditions)
-
-            # RETURN clause
-            ret = f"""
-            RETURN n.{id_field} AS _id,
-                   n.{label_field} AS _label,
-                   n.entity_id AS entity_id,
-                   n.document_id AS document_id,
-                   n.chunk_id AS chunk_id,
-                   n.claim_id AS claim_id,
-                   n.investigation_id AS investigation_id,
-                   n.inference_id AS inference_id,
-                   n.source_id AS source_id,
-                   n.entity_type AS entity_type,
-                   n.type AS type,
-                   n.status AS status,
-                   n.category AS category,
-                   n.confidence AS confidence,
-                   n.title AS title,
-                   n.url AS url,
-                   n.body AS body,
-                   n.text AS text,
-                   n.pagerank AS pagerank,
-                   n.community AS community,
-                   n.betweenness_centrality AS betweenness_centrality,
-                   n.degree_centrality AS degree_centrality,
-                   n.file_size AS file_size,
-                   n.file_type AS file_type,
-                   n.ingested_at AS ingested_at,
-                   n.created_at AS created_at,
-                   "{label}" AS _node_label
-            """
-            clause += ret
-            clauses.append(clause)
-
-            # Add LIMIT to the last clause to cap results
-            if label == labels[-1]:
-                offset = f._page_offset
-                order = "coalesce(n.pagerank, 0)"
-                if f.filter_type == "time_range":
-                    order = "coalesce(n.ingested_at, n.created_at, '')"
-                clauses[-1] += f"\nORDER BY {order} DESC\nSKIP {offset}\nLIMIT {f.max_nodes}"
-
-        if not clauses:
-            return "RETURN [] AS nodes", params
-
-        node_query = "\nUNION ALL\n".join(clauses)
-        return node_query, params
-
-    def _build_edge_query(self, f: ExportFilter) -> Tuple[str, Dict[str, Any]]:
-        """Build Cypher query for fetching all edges among nodes to pre-compute IDs.
-
-        This is a placeholder — the actual edge query is built in _build_link_query
-        after we know which node IDs exist.
+        query = f"""
+        MATCH (n:{label})
+        RETURN n.{id_field} AS _id,
+               n.{label_field} AS _label,
+               n.entity_id AS entity_id,
+               n.document_id AS document_id,
+               n.chunk_id AS chunk_id,
+               n.claim_id AS claim_id,
+               n.investigation_id AS investigation_id,
+               n.inference_id AS inference_id,
+               n.source_id AS source_id,
+               n.entity_type AS entity_type,
+               n.type AS type,
+               n.status AS status,
+               n.category AS category,
+               n.confidence AS confidence,
+               n.title AS title,
+               n.url AS url,
+               n.body AS body,
+               n.text AS text,
+               n.pagerank AS pagerank,
+               n.community AS community,
+               n.betweenness_centrality AS betweenness_centrality,
+               n.degree_centrality AS degree_centrality,
+               n.file_size AS file_size,
+               n.file_type AS file_type,
+               n.ingested_at AS ingested_at,
+               n.created_at AS created_at,
+               "{label}" AS _node_label
+        LIMIT {limit}
         """
-        params: Dict[str, Any] = {}
-        return "RETURN 1", params
+        try:
+            return await self.driver.run_query(query, {})
+        except Exception as e:
+            logger.warning("Failed to fetch nodes for label %s: %s", label, e)
+            return []
 
     def _build_link_query(
         self, f: ExportFilter, node_ids: Set[str]

@@ -38,7 +38,9 @@ export function App() {
     <div className="app-layout">
       <TopBar title={currentTitle} wsStatus={ws} alertCount={ac} />
       <div className="app-layout__main">
-        <Outlet />
+        <div key={location.pathname} className="page-transition">
+          <Outlet />
+        </div>
       </div>
       <CommandPalette />
     </div>

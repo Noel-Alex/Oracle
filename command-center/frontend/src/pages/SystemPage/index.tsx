@@ -8,6 +8,7 @@ import type { SystemMetrics } from '../../types/system';
 import { SystemPulsePanel } from './SystemPulsePanel';
 import { ResourceGauges } from './ResourceGauges';
 import { GPUCards } from './GPUCards';
+import { SystemIngestionPanel } from './SystemIngestionPanel';
 import { InvestigationStack } from './InvestigationStack';
 import { WorkerGrid } from './WorkerGrid';
 import { ModelStatusTable } from './ModelStatusTable';
@@ -17,8 +18,19 @@ import './styles.css';
 export function SystemPage() {
   const { setLoading, setMetrics, setError, metrics } = useSystemStore();
 
-  // HTTP polling for initial state
+  // WebSocket
+  const { status } = useWebSocket({
+    url: getWsUrl(),
+    reconnectInterval: 1000,
+    maxReconnectDelay: 30000,
+    onMessage: (data) => {
+      if (data && typeof data === 'object') setMetrics(data as SystemMetrics);
+    },
+  });
+
+  // HTTP polling — ONLY when WebSocket is disconnected (fallback)
   useEffect(() => {
+    if (status === 'connected') return;
     let cancelled = false;
     const poll = async () => {
       setLoading(true);
@@ -34,17 +46,7 @@ export function SystemPage() {
     poll();
     const iv = setInterval(poll, 5000);
     return () => { cancelled = true; clearInterval(iv); };
-  }, [setLoading, setMetrics, setError]);
-
-  // WebSocket
-  const { status } = useWebSocket({
-    url: getWsUrl(),
-    reconnectInterval: 1000,
-    maxReconnectDelay: 30000,
-    onMessage: (data) => {
-      if (data && typeof data === 'object') setMetrics(data as SystemMetrics);
-    },
-  });
+  }, [status, setLoading, setMetrics, setError]);
 
   const isLoading = !metrics;
 
@@ -57,11 +59,13 @@ export function SystemPage() {
     <div className="page-content system-page">
 
       {/* ── Page Header ── */}
-      <header className="system-page-header">
-        <h1 className="system-page-title">System Overview</h1>
-        <div className="system-ws-status">
-          <span className={`system-ws-dot system-ws-dot--${status}`} />
-          <span>{wsLabel}</span>
+      <header className="page-header">
+        <div className="page-header-left">
+          <h1 className="page-hero-title">System Overview</h1>
+          <p className="page-hero-subtitle">
+            <span className={`system-ws-dot system-ws-dot--${status}`} />
+            {wsLabel}
+          </p>
         </div>
       </header>
 
@@ -92,6 +96,11 @@ export function SystemPage() {
         {/* GPU Cards */}
         <div className="system-panel animate-in hover-lift">
           <GPUCards />
+        </div>
+
+        {/* Ingestion Pipeline */}
+        <div className="system-panel animate-in hover-lift">
+          <SystemIngestionPanel />
         </div>
 
         {/* Investigation Stack */}

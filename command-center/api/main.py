@@ -1,10 +1,29 @@
 """ORACLE Command Center -- FastAPI backend entry point."""
 
+import asyncio
 import logging
+import sys
 from contextlib import asynccontextmanager
+from pathlib import Path
+
+# Ensure the oracle package (and its knowledge_graph subpackage) are importable.
+# The oracle source tree lives at <repo>/oracle/ relative to the project root.
+_project_root = Path(__file__).resolve().parent.parent.parent
+if str(_project_root) not in sys.path:
+    sys.path.insert(0, str(_project_root))
 
 from fastapi import FastAPI, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+
+# Load .env from project root so FALKORDB_HOST, POSTGRES_PASSWORD, etc. are available.
+_env_path = _project_root / ".env"
+if _env_path.exists():
+    try:
+        from dotenv import load_dotenv
+        load_dotenv(_env_path)
+    except ImportError:
+        pass
 
 from collectors.system_collector import SystemCollector
 from collectors.ingestion_collector import IngestionCollector
@@ -13,7 +32,9 @@ from config import settings
 from routers.system import router as system_router
 from routers.ingestion import router as ingestion_router
 from routers.workers import router as workers_router
+from routers.live import router as live_router
 from routers.models import router as models_router, router_analytics
+from routers.models import _record_snapshot
 from routers.investigations import router as investigations_router, ws_investigations_handler
 
 # Graph routers are optional (require Neo4j)
@@ -61,6 +82,19 @@ async def lifespan(app: FastAPI):
     app.state.worker_collector = worker_collector
     await worker_collector.start()
 
+    # Background timer: feed analytics ring-buffer from system collector every 60s
+    # so the Analytics page shows data without needing a page visit to trigger snapshots.
+    analytics_task: asyncio.Task[None] | None = None
+    async def _analytics_history_loop():
+        while True:
+            try:
+                _record_snapshot(_system_collector)
+            except Exception:
+                pass
+            await asyncio.sleep(60)
+
+    analytics_task = asyncio.create_task(_analytics_history_loop())
+
     # Connect database adapter for knowledge graph page (FalkorDB or Neo4j)
     app.state.neo4j_driver = None
 
@@ -101,6 +135,8 @@ async def lifespan(app: FastAPI):
 
     yield
 
+    if analytics_task:
+        analytics_task.cancel()
     await worker_collector.stop()
     if app.state.neo4j_driver:
         try:
@@ -137,6 +173,7 @@ async def root_health():
 app.include_router(system_router)
 app.include_router(ingestion_router)
 app.include_router(workers_router)
+app.include_router(live_router)
 app.include_router(models_router)
 app.include_router(router_analytics)
 app.include_router(investigations_router)
@@ -157,6 +194,37 @@ async def ws_system(websocket: WebSocket):
 @app.websocket("/ws/investigations")
 async def ws_investigations(websocket: WebSocket):
     await ws_investigations_handler(websocket)
+
+
+# ---- Static frontend (mounted + SPA fallback) ----
+_frontend_dist = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+if _frontend_dist.exists():
+    # Mount assets, favicon, etc. at root
+    app.mount("/assets", StaticFiles(directory=str(_frontend_dist / "assets")), name="frontend-assets")
+    for _static_file in ("favicon.svg", "icons.svg", "graph-demo.html"):
+        _sp = _frontend_dist / _static_file
+        if _sp.exists():
+            app.mount(f"/{_static_file}", StaticFiles(directory=str(_frontend_dist), html=True), name=f"static-{_static_file}")
+
+    # SPA fallback: serve index.html for any non-API, non-static route.
+    # Read on every request so a frontend rebuild picks up new asset hashes
+    # without requiring an API restart.
+    @app.get("/{full_path:path}")
+    async def spa_fallback(full_path: str):
+        from fastapi.responses import HTMLResponse
+        # Don't interfere with API routes (these matched before this catch-all)
+        if full_path.startswith("api/") or full_path.startswith("ws/"):
+            from fastapi import HTTPException
+            raise HTTPException(404)
+        index_path = _frontend_dist / "index.html"
+        if not index_path.exists():
+            from fastapi import HTTPException
+            raise HTTPException(404, detail="Frontend not built — run `npm run build`")
+        return HTMLResponse(index_path.read_text())
+
+    logger.info("Frontend static files & SPA fallback mounted from %s", _frontend_dist)
+else:
+    logger.info("Frontend dist not found at %s -- run `npm run build` in the frontend directory", _frontend_dist)
 
 
 if __name__ == "__main__":

@@ -1,9 +1,7 @@
 # Prometheus configuration for ORACLE swarm
 # Scrape targets:
-#   - ORACLE worker /metrics endpoints
-#   - Pool manager /metrics
+#   - Command-center API (aggregates metrics from ALL workers via PUSH heartbeats)
 #   - NATS monitoring API
-#   - Neo4j metrics
 #   - Qdrant metrics
 #   - PostgreSQL metrics
 
@@ -13,26 +11,16 @@ global:
   scrape_timeout: 10s
 
 scrape_configs:
-  # ORACLE Workers (health port exposes /metrics)
-  - job_name: 'oracle-workers'
+  # ORACLE Command Center — single aggregated metrics endpoint
+  # Workers PUSH heartbeats to the API; this scrapes the aggregate.
+  - job_name: 'oracle-aggregated'
     static_configs:
       - targets:
-          - 'oracle-worker:18080'
+          - 'host.docker.internal:8010'
         labels:
-          component: worker
-    metrics_path: /metrics
-    scrape_interval: 10s
-    relabel_configs:
-      - source_labels: [__address__]
-        target_label: instance
-
-  # Pool Manager
-  - job_name: 'oracle-pool-manager'
-    static_configs:
-      - targets:
-          - 'host.docker.internal:18080'
-        labels:
-          component: pool_manager
+          component: command_center
+    metrics_path: /api/v1/workers/metrics
+    scrape_interval: 5s
 
   # NATS Monitoring
   - job_name: 'oracle-nats'
@@ -43,14 +31,6 @@ scrape_configs:
           component: nats
     metrics_path: /varz
     scrape_interval: 15s
-
-  # Neo4j
-  - job_name: 'oracle-neo4j'
-    static_configs:
-      - targets:
-          - 'oracle-neo4j:7474'
-        labels:
-          component: neo4j
 
   # Qdrant
   - job_name: 'oracle-qdrant'

@@ -212,6 +212,30 @@ class ToolRegistry:
                 output_schema=out_classes[name],
             )
 
+        # Also register domain-specific investigation tools from new_tools
+        try:
+            from oracle.tools.new_tools import (
+                DOMAIN_TOOL_INPUT_SCHEMAS,
+                TemporalQueryOutput,
+                RelationshipPathOutput,
+                PassengerListOutput,
+                FinancialFlowOutput,
+            )
+            domain_out_classes = {
+                "temporal_query": TemporalQueryOutput,
+                "relationship_path": RelationshipPathOutput,
+                "passenger_list": PassengerListOutput,
+                "financial_flow": FinancialFlowOutput,
+            }
+            for name, inp_cls in DOMAIN_TOOL_INPUT_SCHEMAS.items():
+                self._tools[name] = ToolRegistration(
+                    name=name,
+                    input_schema=inp_cls,
+                    output_schema=domain_out_classes[name],
+                )
+        except ImportError:
+            pass  # Domain tools not available — safe to skip
+
     # --- public API ----------------------------------------------------------
 
     def register_executor(

@@ -30,11 +30,11 @@ logger = structlog.get_logger()
 
 
 # Constants
-DEFAULT_CHUNK_SIZE = 512
-DEFAULT_CHUNK_OVERLAP = 64
-DEFAULT_MAX_CHUNKS = 10000
-DEFAULT_MIN_CHUNK_SIZE = 100
-DEFAULT_MAX_CHUNK_SIZE = 2048
+DEFAULT_CHUNK_SIZE = 512       # target tokens per chunk (Jina/Qwen2 ≈ 7 chars/token → ~3500 chars)
+DEFAULT_CHUNK_OVERLAP = 128    # token overlap between chunks
+DEFAULT_MAX_CHUNKS = 50000     # raised for large-scale PDF ingestion
+DEFAULT_MIN_CHUNK_SIZE = 50    # tokens
+DEFAULT_MAX_CHUNK_SIZE = 1024  # tokens
 DEFAULT_WORKERS = 4
 DEFAULT_TIMEOUT_SECONDS = 300
 
@@ -42,6 +42,26 @@ DEFAULT_TIMEOUT_SECONDS = 300
 SENTENCE_PATTERN = re.compile(r'(?<=[.!?])\s+(?=[A-Z])')
 PARAGRAPH_PATTERN = re.compile(r'\n\s*\n')
 HEADER_PATTERN = re.compile(r'^(#{1,6}\s+.+|.+[=:]\s*$)', re.MULTILINE)
+
+# Lazy-loaded tokenizer for accurate token counting
+_tokenizer = None
+
+
+def _get_tokenizer():
+    """Lazy-load the Jina/Qwen2 tokenizer for accurate token estimation."""
+    global _tokenizer
+    if _tokenizer is None:
+        try:
+            from transformers import AutoTokenizer
+            _tokenizer = AutoTokenizer.from_pretrained(
+                "jinaai/jina-embeddings-v5-text-small-retrieval",
+                trust_remote_code=False,
+            )
+            logger.info("tokenizer_loaded", name="jina-embeddings-v5-text-small-retrieval")
+        except Exception:
+            logger.warning("tokenizer_load_failed", reason="falling_back_to_char_estimate")
+            _tokenizer = False  # Sentinel to avoid retry
+    return _tokenizer if _tokenizer is not False else None
 
 
 class ChunkingStrategy(Enum):
@@ -215,18 +235,35 @@ class SemanticChunker:
         """Get chunking statistics."""
         return self._stats
     
+    # Ratio: Jina/Qwen2 tokenizer ≈ 1 token per 7 characters for English text.
+    # Used for fast intermediate size checks to avoid HuggingFace tokenizer overhead
+    # on every sentence/paragraph during chunk building.
+    _CHARS_PER_TOKEN = 7
+
+    def _fast_token_estimate(self, text: str) -> int:
+        """Fast char-based token estimate for intermediate size gating.
+
+        Avoids the HuggingFace tokenizer (tok.encode) overhead in tight loops.
+        Only use for size checks during chunk assembly — final metadata still
+        uses _estimate_tokens() for accuracy.
+        """
+        return len(text) // self._CHARS_PER_TOKEN
+
     def _estimate_tokens(self, text: str) -> int:
         """
-        Estimate token count for text.
-        
+        Estimate token count for text using real tokenizer if available.
+
         Args:
             text: Text to estimate tokens for
-            
+
         Returns:
             Estimated token count
         """
-        # Rough estimate: 1 token ≈ 4 characters
-        return len(text) // 4
+        tok = _get_tokenizer()
+        if tok is not None:
+            return len(tok.encode(text, add_special_tokens=False))
+        # Fallback: Jina/Qwen2 tokenizer ≈ 1 token per 7 characters for English
+        return self._fast_token_estimate(text)
     
     def _count_words(self, text: str) -> int:
         """
@@ -301,8 +338,8 @@ class SemanticChunker:
             List of text chunks
         """
         chunks = []
-        chunk_size_chars = self.chunk_size * 4  # Rough estimate
-        overlap_chars = self.chunk_overlap * 4
+        chunk_size_chars = self.chunk_size * 7  # Jina/Qwen2: ~7 chars/token
+        overlap_chars = self.chunk_overlap * 7
         
         for i in range(0, len(text), chunk_size_chars - overlap_chars):
             chunk_text = text[i:i + chunk_size_chars]
@@ -349,87 +386,113 @@ class SemanticChunker:
     ) -> List[TextChunk]:
         """
         Chunk text using sentence-based strategy.
-        
+
         Args:
             text: Text to chunk
             document_id: Document identifier
             start_index: Starting index for chunk_id numbering (prevents duplicate IDs
                          when called as a sub-method from header/semantic chunking)
-            
+
         Returns:
             List of text chunks
         """
-        sentences = self._split_by_sentences(text)
+        # Split into sentences with positions tracked via a single forward scan.
+        # We use SENTENCE_PATTERN.split() to get sentence texts, then track each
+        # sentence's byte position by searching forward from where we last found one.
+        raw_sentences = [s.strip() for s in SENTENCE_PATTERN.split(text) if s.strip()]
+        sentences: list[tuple[str, int]] = []  # (text, start_position)
+        search_from = 0
+        for sent in raw_sentences:
+            pos = text.find(sent, search_from)
+            if pos == -1:
+                pos = search_from  # fallback, shouldn't happen
+            sentences.append((sent, pos))
+            search_from = pos + len(sent)
+
         chunks = []
-        current_chunk = []
+        current_chunk: list[str] = []
         current_tokens = 0
-        
-        for sentence in sentences:
-            sentence_tokens = self._estimate_tokens(sentence)
-            
+        chunk_start_pos = 0
+
+        for sent_text, sent_pos in sentences:
+            sent_tokens = self._fast_token_estimate(sent_text)
+
             # If adding this sentence would exceed max chunk size, start new chunk
-            if current_tokens + sentence_tokens > self.max_chunk_size and current_chunk:
+            if current_tokens + sent_tokens > self.max_chunk_size and current_chunk:
                 chunk_text = ' '.join(current_chunk)
-                
+
                 if len(chunk_text.strip()) >= self.min_chunk_size * 4:
+                    end_pos = sent_pos  # end at the start of the next sentence
                     chunk_id = f"{document_id}_chunk_{start_index + len(chunks)}"
                     metadata = ChunkMetadata(
                         chunk_id=chunk_id,
                         source_document=document_id,
                         chunk_index=start_index + len(chunks),
                         total_chunks=0,
-                        start_position=text.find(chunk_text),
-                        end_position=text.find(chunk_text) + len(chunk_text),
+                        start_position=chunk_start_pos,
+                        end_position=end_pos,
                         chunk_size=len(chunk_text),
                         strategy=ChunkingStrategy.SENTENCE_BASED,
                         word_count=self._count_words(chunk_text),
                         char_count=len(chunk_text),
                         token_count=self._estimate_tokens(chunk_text),
                     )
-                    
+
                     chunks.append(TextChunk(text=chunk_text, metadata=metadata))
-                
+
                 current_chunk = []
                 current_tokens = 0
-            
-            current_chunk.append(sentence)
-            current_tokens += sentence_tokens
-            
+                chunk_start_pos = sent_pos
+
+            if not current_chunk:
+                chunk_start_pos = sent_pos
+            current_chunk.append(sent_text)
+            current_tokens += sent_tokens
+
             # If we've reached target chunk size, start new chunk
             if current_tokens >= self.chunk_size:
                 chunk_text = ' '.join(current_chunk)
-                
+                end_pos = sent_pos + len(sent_text)
+
                 chunk_id = f"{document_id}_chunk_{start_index + len(chunks)}"
                 metadata = ChunkMetadata(
                     chunk_id=chunk_id,
                     source_document=document_id,
                     chunk_index=start_index + len(chunks),
                     total_chunks=0,
-                    start_position=text.find(chunk_text),
-                    end_position=text.find(chunk_text) + len(chunk_text),
+                    start_position=chunk_start_pos,
+                    end_position=end_pos,
                     chunk_size=len(chunk_text),
                     strategy=ChunkingStrategy.SENTENCE_BASED,
                     word_count=self._count_words(chunk_text),
                     char_count=len(chunk_text),
                     token_count=self._estimate_tokens(chunk_text),
                 )
-                
+
                 chunks.append(TextChunk(text=chunk_text, metadata=metadata))
-                
-                # Keep overlap sentences
+
+                # Keep overlap sentences (char-based estimate, not tokenizer)
                 overlap_sentences = []
-                overlap_tokens = 0
+                overlap_chars = 0
+                overlap_token_budget = self.chunk_overlap * self._CHARS_PER_TOKEN
                 for sent in reversed(current_chunk):
-                    sent_tokens = self._estimate_tokens(sent)
-                    if overlap_tokens + sent_tokens <= self.chunk_overlap:
+                    sent_chars = len(sent)
+                    if overlap_chars + sent_chars <= overlap_token_budget:
                         overlap_sentences.insert(0, sent)
-                        overlap_tokens += sent_tokens
+                        overlap_chars += sent_chars
                     else:
                         break
-                
+
                 current_chunk = overlap_sentences
-                current_tokens = overlap_tokens
-            
+                current_tokens = sum(self._fast_token_estimate(s) for s in overlap_sentences)
+                if overlap_sentences:
+                    # Position after overlap: find the first overlap sentence's position
+                    chunk_start_pos = text.find(overlap_sentences[0], chunk_start_pos)
+                    if chunk_start_pos == -1:
+                        chunk_start_pos = end_pos
+                else:
+                    chunk_start_pos = end_pos
+
             if len(chunks) >= self.max_chunks:
                 logger.warning(
                     "max_chunks_reached",
@@ -437,11 +500,11 @@ class SemanticChunker:
                     max_chunks=self.max_chunks,
                 )
                 break
-        
+
         # Add remaining sentences
         if current_chunk:
             chunk_text = ' '.join(current_chunk)
-            
+
             if len(chunk_text.strip()) >= self.min_chunk_size * 4:
                 chunk_id = f"{document_id}_chunk_{start_index + len(chunks)}"
                 metadata = ChunkMetadata(
@@ -449,21 +512,21 @@ class SemanticChunker:
                     source_document=document_id,
                     chunk_index=start_index + len(chunks),
                     total_chunks=0,
-                    start_position=text.find(chunk_text),
-                    end_position=text.find(chunk_text) + len(chunk_text),
+                    start_position=chunk_start_pos,
+                    end_position=chunk_start_pos + len(chunk_text),
                     chunk_size=len(chunk_text),
                     strategy=ChunkingStrategy.SENTENCE_BASED,
                     word_count=self._count_words(chunk_text),
                     char_count=len(chunk_text),
                     token_count=self._estimate_tokens(chunk_text),
                 )
-                
+
                 chunks.append(TextChunk(text=chunk_text, metadata=metadata))
-        
+
         # Update total chunks
         for chunk in chunks:
             chunk.metadata.total_chunks = len(chunks)
-        
+
         return chunks
     
     def _chunk_paragraph_based(
@@ -473,85 +536,108 @@ class SemanticChunker:
     ) -> List[TextChunk]:
         """
         Chunk text using paragraph-based strategy.
-        
+
         Args:
             text: Text to chunk
             document_id: Document identifier
-            
+
         Returns:
             List of text chunks
         """
-        paragraphs = self._split_by_paragraphs(text)
+        # Split into paragraphs with positions tracked via a single forward scan.
+        raw_paras = [p.strip() for p in PARAGRAPH_PATTERN.split(text) if p.strip()]
+        paragraphs: list[tuple[str, int]] = []  # (text, start_position)
+        search_from = 0
+        for para in raw_paras:
+            pos = text.find(para, search_from)
+            if pos == -1:
+                pos = search_from
+            paragraphs.append((para, pos))
+            search_from = pos + len(para)
+
         chunks = []
-        current_chunk = []
+        current_chunk: list[str] = []
         current_tokens = 0
-        
-        for paragraph in paragraphs:
-            paragraph_tokens = self._estimate_tokens(paragraph)
-            
+        chunk_start_pos = 0
+
+        for para_text, para_pos in paragraphs:
+            para_tokens = self._fast_token_estimate(para_text)
+
             # If adding this paragraph would exceed max chunk size, start new chunk
-            if current_tokens + paragraph_tokens > self.max_chunk_size and current_chunk:
+            if current_tokens + para_tokens > self.max_chunk_size and current_chunk:
                 chunk_text = '\n\n'.join(current_chunk)
-                
+
                 if len(chunk_text.strip()) >= self.min_chunk_size * 4:
+                    end_pos = para_pos
                     chunk_id = f"{document_id}_chunk_{len(chunks)}"
                     metadata = ChunkMetadata(
                         chunk_id=chunk_id,
                         source_document=document_id,
                         chunk_index=len(chunks),
                         total_chunks=0,
-                        start_position=text.find(chunk_text),
-                        end_position=text.find(chunk_text) + len(chunk_text),
+                        start_position=chunk_start_pos,
+                        end_position=end_pos,
                         chunk_size=len(chunk_text),
                         strategy=ChunkingStrategy.PARAGRAPH_BASED,
                         word_count=self._count_words(chunk_text),
                         char_count=len(chunk_text),
                         token_count=self._estimate_tokens(chunk_text),
                     )
-                    
+
                     chunks.append(TextChunk(text=chunk_text, metadata=metadata))
-                
+
                 current_chunk = []
                 current_tokens = 0
-            
-            current_chunk.append(paragraph)
-            current_tokens += paragraph_tokens
-            
+                chunk_start_pos = para_pos
+
+            if not current_chunk:
+                chunk_start_pos = para_pos
+            current_chunk.append(para_text)
+            current_tokens += para_tokens
+
             # If we've reached target chunk size, start new chunk
             if current_tokens >= self.chunk_size:
                 chunk_text = '\n\n'.join(current_chunk)
-                
+                end_pos = para_pos + len(para_text)
+
                 chunk_id = f"{document_id}_chunk_{len(chunks)}"
                 metadata = ChunkMetadata(
                     chunk_id=chunk_id,
                     source_document=document_id,
                     chunk_index=len(chunks),
                     total_chunks=0,
-                    start_position=text.find(chunk_text),
-                    end_position=text.find(chunk_text) + len(chunk_text),
+                    start_position=chunk_start_pos,
+                    end_position=end_pos,
                     chunk_size=len(chunk_text),
                     strategy=ChunkingStrategy.PARAGRAPH_BASED,
                     word_count=self._count_words(chunk_text),
                     char_count=len(chunk_text),
                     token_count=self._estimate_tokens(chunk_text),
                 )
-                
+
                 chunks.append(TextChunk(text=chunk_text, metadata=metadata))
-                
-                # Keep overlap paragraphs
+
+                # Keep overlap paragraphs (char-based estimate, not tokenizer)
                 overlap_paragraphs = []
-                overlap_tokens = 0
+                overlap_chars = 0
+                overlap_token_budget = self.chunk_overlap * self._CHARS_PER_TOKEN
                 for para in reversed(current_chunk):
-                    para_tokens = self._estimate_tokens(para)
-                    if overlap_tokens + para_tokens <= self.chunk_overlap:
+                    para_chars = len(para)
+                    if overlap_chars + para_chars <= overlap_token_budget:
                         overlap_paragraphs.insert(0, para)
-                        overlap_tokens += para_tokens
+                        overlap_chars += para_chars
                     else:
                         break
-                
+
                 current_chunk = overlap_paragraphs
-                current_tokens = overlap_tokens
-            
+                current_tokens = sum(self._fast_token_estimate(p) for p in overlap_paragraphs)
+                if overlap_paragraphs:
+                    chunk_start_pos = text.find(overlap_paragraphs[0], chunk_start_pos)
+                    if chunk_start_pos == -1:
+                        chunk_start_pos = end_pos
+                else:
+                    chunk_start_pos = end_pos
+
             if len(chunks) >= self.max_chunks:
                 logger.warning(
                     "max_chunks_reached",
@@ -559,11 +645,11 @@ class SemanticChunker:
                     max_chunks=self.max_chunks,
                 )
                 break
-        
+
         # Add remaining paragraphs
         if current_chunk:
             chunk_text = '\n\n'.join(current_chunk)
-            
+
             if len(chunk_text.strip()) >= self.min_chunk_size * 4:
                 chunk_id = f"{document_id}_chunk_{len(chunks)}"
                 metadata = ChunkMetadata(
@@ -571,21 +657,21 @@ class SemanticChunker:
                     source_document=document_id,
                     chunk_index=len(chunks),
                     total_chunks=0,
-                    start_position=text.find(chunk_text),
-                    end_position=text.find(chunk_text) + len(chunk_text),
+                    start_position=chunk_start_pos,
+                    end_position=chunk_start_pos + len(chunk_text),
                     chunk_size=len(chunk_text),
                     strategy=ChunkingStrategy.PARAGRAPH_BASED,
                     word_count=self._count_words(chunk_text),
                     char_count=len(chunk_text),
                     token_count=self._estimate_tokens(chunk_text),
                 )
-                
+
                 chunks.append(TextChunk(text=chunk_text, metadata=metadata))
-        
+
         # Update total chunks
         for chunk in chunks:
             chunk.metadata.total_chunks = len(chunks)
-        
+
         return chunks
     
     def _chunk_header_based(
@@ -595,43 +681,58 @@ class SemanticChunker:
     ) -> List[TextChunk]:
         """
         Chunk text using header-based strategy.
-        
+
         Args:
             text: Text to chunk
             document_id: Document identifier
-            
+
         Returns:
             List of text chunks
         """
         headers = self._extract_headers(text)
         chunks = []
-        
+
         if not headers:
             # No headers found, fall back to paragraph-based
             return self._chunk_paragraph_based(text, document_id)
-        
+
         # Create chunks based on headers
         for i, (header, position) in enumerate(headers):
             # Get text between this header and next header
             start = position
             end = headers[i + 1][1] if i + 1 < len(headers) else len(text)
             section_text = text[start:end].strip()
-            
+
             if not section_text:
                 continue
-            
+
             # If section is too large, chunk it further
-            section_tokens = self._estimate_tokens(section_text)
+            section_tokens = self._fast_token_estimate(section_text)
             if section_tokens > self.max_chunk_size:
                 # Use sentence-based chunking for large sections, passing current chunk count
                 section_chunks = self._chunk_sentence_based(section_text, document_id, start_index=len(chunks))
-                
+
                 # Update header for all chunks in this section
                 for chunk in section_chunks:
                     chunk.metadata.header = header
                     chunk.metadata.strategy = ChunkingStrategy.HEADER_BASED
-                
+
                 chunks.extend(section_chunks)
+            elif section_tokens < self.min_chunk_size:
+                # Merge tiny sections (bare headers) into previous chunk
+                if chunks:
+                    # Append to previous chunk text
+                    prev = chunks[-1]
+                    merged_text = prev.text + "\n\n" + section_text
+                    prev.text = merged_text
+                    prev.metadata.end_position = end
+                    prev.metadata.chunk_size = len(merged_text)
+                    prev.metadata.word_count = self._count_words(merged_text)
+                    prev.metadata.char_count = len(merged_text)
+                    prev.metadata.token_count = self._estimate_tokens(merged_text)
+                # If this is the first section and it's tiny, merge into next
+                # For now, skip and let it be added to the next section
+                # (will be handled when next section becomes a chunk)
             else:
                 chunk_id = f"{document_id}_chunk_{len(chunks)}"
                 metadata = ChunkMetadata(
@@ -649,9 +750,9 @@ class SemanticChunker:
                     char_count=len(section_text),
                     token_count=section_tokens,
                 )
-                
+
                 chunks.append(TextChunk(text=section_text, metadata=metadata))
-            
+
             if len(chunks) >= self.max_chunks:
                 logger.warning(
                     "max_chunks_reached",
@@ -659,11 +760,11 @@ class SemanticChunker:
                     max_chunks=self.max_chunks,
                 )
                 break
-        
+
         # Update total chunks
         for chunk in chunks:
             chunk.metadata.total_chunks = len(chunks)
-        
+
         return chunks
     
     def _chunk_semantic(
@@ -683,11 +784,15 @@ class SemanticChunker:
         """
         # Try header-based first
         chunks = self._chunk_header_based(text, document_id)
-        
+
         # If header-based didn't produce good chunks, fall back to paragraph-based
         if not chunks or len(chunks) < 2:
             chunks = self._chunk_paragraph_based(text, document_id)
-        
+
+        # If paragraph-based also didn't produce good chunks, fall back to sentence-based
+        if not chunks or len(chunks) < 2:
+            chunks = self._chunk_sentence_based(text, document_id)
+
         return chunks
     
     async def chunk(

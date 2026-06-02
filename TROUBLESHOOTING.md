@@ -6,20 +6,23 @@
 
 ## Bootstrap / install failures
 
-### `bootstrap.sh` hangs on "Waiting for services to become healthy..."
+### `docker compose up -d` stalls or a core service never turns healthy
 
 **What it looks like:**
 
 ```
-Waiting for services to become healthy...
-  PostgreSQL................................. (stops here)
+docker compose up -d
+# one or more services stay in "starting" or "unhealthy"
 ```
 
 **Diagnose:**
 
 ```bash
-# See the actual error
+docker compose ps
 docker compose logs postgres | tail -n 30
+docker compose logs nats | tail -n 30
+docker compose logs qdrant | tail -n 30
+docker compose logs litellm | tail -n 30
 ```
 
 **Most common causes:
@@ -50,25 +53,27 @@ docker rm -f <container-name>
 
 ---
 
-### Neo4j browser at localhost:17474 shows "Connection refused"
+### FalkorDB browser at localhost:13500 does not load
 
 **What it looks like:**
 
 ```
-This site can not be reached
+This site can’t be reached
 ```
 
 **Diagnose:**
 
 ```bash
-docker compose logs neo4j | tail -n 30
+docker compose ps falkordb falkordb-browser
+docker compose logs falkordb | tail -n 30
+docker compose logs falkordb-browser | tail -n 30
 ```
 
 **Common causes:**
 
-- Neo4j is still booting: it takes 60-90 seconds. The bootstrap script waits, but the browser may time out. Just wait and refresh.
-- Wrong password: default is `neo4j/neo4j_secret`. If you changed `NEO4J_PASSWORD` in `.env`, make sure the browser login uses `neo4j/<your-new-password>`.
-- `dbms.memory.heap.initial_size` is too high for your host RAM: reduce it in the Neo4j environment block.
+- FalkorDB is still starting. Wait for `falkordb` to go healthy, then refresh.
+- `falkordb-browser` depends on `falkordb`; if the database is unhealthy, the browser will not be useful.
+- An old `oracle-neo4j` container may exist, but it is not part of the active stack.
 
 ---
 
@@ -107,14 +112,7 @@ te and GLiNER together want ~10-11GB VRAM. If your GPU has <12GB, run them on se
 **Fix:**
 
 ```bash
-# Re-initialize JetStream streams
-python scripts/init-nats-streams.py
-```
-
-Or, if running inside Docker:
-
-```bash
-docker compose up oracle-nats-init
+docker compose --profile manual-start up nats-init
 ```
 
 ---
@@ -145,10 +143,14 @@ Common issues:
 
 This means the ingestion pipeline never ran or failed before reaching the vector store step.
 
-**Fix: force a re-run on your test corpus:**
+**Fix: force a re-run on a small local corpus:**
 
 ```bash
-python -m pytest tests/test_complete_e2e.py -xvs  # this re-runs the full pipeline
+mkdir -p tmp/oracle-smoke-corpus
+cat <<'EOF' > tmp/oracle-smoke-corpus/sample_text.txt
+ORACLE smoke test input.
+EOF
+.venv/bin/python tests/test_complete_e2e.py --corpus tmp/oracle-smoke-corpus --output tmp/oracle-smoke-output
 ```
 
 Or manually trigger the ingestion pipeline through the worker.
@@ -212,6 +214,74 @@ docker compose up -d worker
 
 If a worker is listed but `no live workers`: the worker is running but has not registered its capabilities. Check the worker logs for NATS authentication failures or `capability_registration` errors.
 
+## Benchmark and throughput scripts moved out of the root
+
+The benchmark and throughput scripts now live under `benchmarks/scripts/`.
+
+Examples:
+
+```bash
+python benchmarks/scripts/benchmark_bible_ingestion.py --help
+python benchmarks/scripts/oracle_benchmark_suite.py
+```
+
+## `docker compose up -d` warns about `oracle-neo4j` as an orphan
+
+The active stack now uses **FalkorDB**, not Neo4j. If you previously ran an older compose file, Docker may warn about an orphaned `oracle-neo4j` container.
+
+What it means:
+
+- It is leftover state from an older stack definition.
+- It does not mean the current compose file is trying to start Neo4j.
+
+What to do:
+
+```bash
+docker ps -a --format 'table {{.Names}}\t{{.Status}}'
+```
+
+If you no longer need the old container, remove it manually:
+
+```bash
+docker rm -f oracle-neo4j
+```
+
+## Worker health is green but logs show `fetch_error`
+
+Symptom:
+
+- `docker compose ps` shows `worker` as healthy
+- `docker compose logs worker` shows repeated:
+  `fetch_error capability=...: nats: ServiceUnavailableError`
+
+Observed state on 2026-05-29:
+
+- `nats-init` completed successfully
+- restarting `worker` did not clear the errors
+- the local ingestion smoke test still passed independently
+
+What to check:
+
+```bash
+docker compose --profile manual-start up nats-init
+docker compose restart worker
+docker compose logs --tail=80 worker
+```
+
+Additional clue seen in the worker logs:
+
+- `stream_error ... duplicate subjects detected`
+
+Interpretation:
+
+- the container health endpoint is not a sufficient signal for worker readiness
+- there is likely a JetStream stream/consumer configuration issue or stale NATS state
+
+Recommended stance for now:
+
+- treat the worker as **noisy / partially operational**
+- use the explicit ingestion smoke test in `INSTALL.md` to validate the pipeline
+
 ---
 
-*Last updated: 2026-05-17*
+*Last updated: 2026-05-29*

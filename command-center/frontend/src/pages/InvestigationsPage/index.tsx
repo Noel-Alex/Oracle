@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef, useCallback } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { fetchInvestigationDetail, postControlAction } from '../../api/investigations';
 import { getWsUrl } from '../../api/investigations';
@@ -23,7 +23,7 @@ function InvestigationsListView() {
   const { investigations, selectedInvestigation, fetchList } = investigationStore();
   const navigate = useNavigate();
 
-  useEffect(() => { fetchList(); }, []);
+  useEffect(() => { fetchList(); }, [fetchList]);
 
   // WebSocket for live updates
   useEffect(() => {
@@ -36,9 +36,13 @@ function InvestigationsListView() {
           if (d.type === 'investigations_update') {
             investigationStore.setState({ investigations: d.investigations as Investigation[] });
           }
-        } catch {}
+        } catch (error) {
+          console.warn('Invalid investigation websocket message:', error);
+        }
       };
-    } catch {}
+    } catch (error) {
+      console.warn('Failed to open investigation websocket:', error);
+    }
     return () => ws?.close();
   }, []);
 
@@ -98,7 +102,7 @@ function InvestigationDetail({ id }: { id: string }) {
   const [activeTab, setActiveTab] = useState<'hypotheses' | 'timeline' | 'evidence' | 'contradictions' | 'activity'>('hypotheses');
   const navigate = useNavigate();
 
-  useEffect(() => { fetchDetail(id); }, [id]);
+  useEffect(() => { fetchDetail(id); }, [id, fetchDetail]);
   if (isLoadingDetail) return <div className="inv-detail-loading">Loading detail…</div>;
   if (invDetailError) return <div className="inv-detail-error">{invDetailError}</div>;
   if (!selectedInvestigation) return <div className="inv-detail-empty">Select an investigation</div>;
@@ -188,10 +192,20 @@ function KanbanHypotheses({ hypotheses }: { hypotheses: Array<{ text: string; co
 /* ─── Timeline with Replay Controls ─── */
 function Timeline({ checkpoints }: { checkpoints: Array<{ step_number: number; node_name: string; timestamp: string | null; summary: string }> }) {
   const [replayState, setReplayState] = useState<ReplayState>({ active: false, currentCheckpointIndex: 0, speed: 1, playing: false });
-  const [intervalId, setIntervalId] = useState<ReturnType<typeof setInterval> | null>(null);
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const speedRef = useRef(1);
+  speedRef.current = replayState.speed;
 
-  const play = () => {
+  const clearTimer = useCallback(() => {
+    if (intervalRef.current) {
+      clearInterval(intervalRef.current);
+      intervalRef.current = null;
+    }
+  }, []);
+
+  const play = useCallback(() => {
     if (checkpoints.length === 0) return;
+    clearTimer();
     setReplayState((prev) => ({ ...prev, active: true, playing: true }));
     const id = setInterval(() => {
       setReplayState((prev) => {
@@ -199,43 +213,62 @@ function Timeline({ checkpoints }: { checkpoints: Array<{ step_number: number; n
           return { ...prev, currentCheckpointIndex: prev.currentCheckpointIndex + 1 };
         } else {
           clearInterval(id);
-          setIntervalId(null);
+          intervalRef.current = null;
           return { ...prev, playing: false };
         }
       });
-    }, 2000 / (replayState.speed || 1));
-    setIntervalId(id);
-  };
+    }, 2000 / (speedRef.current || 1));
+    intervalRef.current = id;
+  }, [checkpoints.length, clearTimer]);
 
-  const pause = () => {
-    if (intervalId) {
-      clearInterval(intervalId);
-      setIntervalId(null);
-    }
+  const pause = useCallback(() => {
+    clearTimer();
     setReplayState((prev) => ({ ...prev, playing: false }));
-  };
+  }, [clearTimer]);
 
-  const stepForward = () => {
+  const stepForward = useCallback(() => {
     setReplayState((prev) => ({
       ...prev,
       currentCheckpointIndex: Math.min(prev.currentCheckpointIndex + 1, checkpoints.length - 1),
     }));
-  };
+  }, [checkpoints.length]);
 
-  const stepBackward = () => {
+  const stepBackward = useCallback(() => {
     setReplayState((prev) => ({
       ...prev,
       currentCheckpointIndex: Math.max(prev.currentCheckpointIndex - 1, 0),
     }));
-  };
+  }, []);
 
-  const setSpeed = (speed: number) => {
-    setReplayState((prev) => ({ ...prev, speed }));
-  };
+  const setSpeed = useCallback((speed: number) => {
+    setReplayState((prev) => {
+      const wasPlaying = prev.playing;
+      if (wasPlaying && speed !== prev.speed) {
+        // Restart interval with new speed
+        clearTimer();
+        const id = setInterval(() => {
+          setReplayState((p) => {
+            if (p.currentCheckpointIndex < checkpoints.length - 1) {
+              return { ...p, currentCheckpointIndex: p.currentCheckpointIndex + 1 };
+            } else {
+              clearInterval(id);
+              intervalRef.current = null;
+              return { ...p, playing: false };
+            }
+          });
+        }, 2000 / (speed || 1));
+        intervalRef.current = id;
+      }
+      return { ...prev, speed };
+    });
+  }, [checkpoints.length, clearTimer]);
 
   const setIndex = (index: number) => {
     setReplayState((prev) => ({ ...prev, currentCheckpointIndex: index }));
   };
+
+  // Clear interval on unmount
+  useEffect(() => () => clearTimer(), [clearTimer]);
 
   return (
     <div className="inv-timeline">
@@ -382,29 +415,42 @@ function AgentActivityFeed({ events }: { events: Array<{ agent_name: string; act
 /* ─── Investigation Controls (Pause/Resume/Cancel) ─── */
 function InvestigationControls({ id, status }: { id: string; status: string }) {
   const isResearching = status === 'researching';
+  const [controlError, setControlError] = useState<string | null>(null);
+  const [acting, setActing] = useState(false);
 
   const handleControl = async (action: 'pause' | 'resume' | 'cancel') => {
     if (action === 'cancel') {
       const confirmed = confirm("Are you sure you want to cancel this investigation? This cannot be undone.");
       if (!confirmed) return;
     }
+    setControlError(null);
+    setActing(true);
     try {
       await postControlAction(id, action);
     } catch (e) {
-      console.error(`Failed to ${action} investigation:`, e);
+      const msg = (e as Error).message || String(e);
+      setControlError(`Failed to ${action}: ${msg}`);
+    } finally {
+      setActing(false);
     }
   };
 
   return (
     <div className="inv-controls">
+      {controlError && (
+        <div className="inv-control-error">
+          <span>{controlError}</span>
+          <button className="inv-control-error-dismiss" onClick={() => setControlError(null)}>×</button>
+        </div>
+      )}
       {isResearching && (
-        <button className="inv-control-btn inv-control-btn--pause" onClick={() => handleControl('pause')}>Pause</button>
+        <button className="inv-control-btn inv-control-btn--pause" onClick={() => handleControl('pause')} disabled={acting}>Pause</button>
       )}
       {(status === 'initializing' || status === 'paused') && (
-        <button className="inv-control-btn inv-control-btn--resume" onClick={() => handleControl('resume')}>Resume</button>
+        <button className="inv-control-btn inv-control-btn--resume" onClick={() => handleControl('resume')} disabled={acting}>Resume</button>
       )}
       {status !== 'complete' && status !== 'failed' && (
-        <button className="inv-control-btn inv-control-btn--cancel" onClick={() => handleControl('cancel')}>Cancel</button>
+        <button className="inv-control-btn inv-control-btn--cancel" onClick={() => handleControl('cancel')} disabled={acting}>Cancel</button>
       )}
     </div>
   );

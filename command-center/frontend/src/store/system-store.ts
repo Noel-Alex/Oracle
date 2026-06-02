@@ -68,13 +68,18 @@ export const useSystemStore = create<AppState>((set, get) => ({
   setMetrics: (m) => {
     set({ metrics: m });
     const h = calcHealth(m);
+    const prevHealth = get().health;
     set({ health: h });
-    if (m.cpu.percent > 90) get().addAlert(`CPU at ${m.cpu.percent.toFixed(0)}%`, m.cpu.percent > 95 ? 'error' : 'warning');
-    if (m.memory.percent > 90) get().addAlert(`RAM at ${m.memory.percent.toFixed(0)}%`, 'warning');
-    m.gpus.forEach(g => {
-      if (g.temperature_c > 80) get().addAlert(`${g.name} temp: ${g.temperature_c}C`, g.temperature_c > 85 ? 'error' : 'warning');
-    });
-    if (h === 'healthy' && m.gpu_available) {
+    // Only fire alerts on health TRANSITIONS, not every poll/WS push
+    if (h !== prevHealth || h !== 'healthy') {
+      if (m.cpu.percent > 90) get().addAlert(`CPU at ${m.cpu.percent.toFixed(0)}%`, m.cpu.percent > 95 ? 'error' : 'warning');
+      if (m.memory.percent > 90) get().addAlert(`RAM at ${m.memory.percent.toFixed(0)}%`, 'warning');
+      m.gpus.forEach(g => {
+        if (g.temperature_c > 80) get().addAlert(`${g.name} temp: ${g.temperature_c}C`, g.temperature_c > 85 ? 'error' : 'warning');
+      });
+    }
+    // "All systems nominal" only when transitioning INTO healthy
+    if (h === 'healthy' && prevHealth !== 'healthy' && m.gpu_available) {
       get().addAlert('All systems nominal', 'info');
     }
   },
@@ -125,7 +130,7 @@ export function getFilteredList(
   sortDir: SortDir,
   statusFilter: string | null,
 ): Investigation[] {
-  let filtered = statusFilter
+  const filtered = statusFilter
     ? investigations.filter((i) => i.status === statusFilter)
     : [...investigations];
 

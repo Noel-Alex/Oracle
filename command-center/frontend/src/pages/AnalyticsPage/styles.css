@@ -289,3 +289,57 @@
   color: #fff !important;
   box-shadow: 0 2px 8px rgba(26, 115, 232, 0.3) !important;
 }
+
+/* ── Collecting State ──────────────────────────────────────────── */
+
+.analytics-collecting {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-10) var(--space-4);
+  text-align: center;
+  gap: var(--space-3);
+}
+
+.analytics-collecting-pulse {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0.15;
+  animation: collecting-pulse 2.5s ease-in-out infinite;
+  position: absolute;
+  margin-top: -70px;
+}
+
+@keyframes collecting-pulse {
+  0%, 100% { transform: scale(1); opacity: 0.15; }
+  50% { transform: scale(1.8); opacity: 0.05; }
+}
+
+.analytics-collecting-title {
+  font-family: var(--serif);
+  font-size: 1.25rem;
+  font-weight: 500;
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.analytics-collecting-msg {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  max-width: 400px;
+  line-height: 1.5;
+  margin: 0;
+}
+
+.analytics-collecting-uptime {
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  background: var(--bg-tertiary);
+  padding: var(--space-2) var(--space-4);
+  border-radius: 20px;
+  border: 1px solid var(--border-subtle);
+}

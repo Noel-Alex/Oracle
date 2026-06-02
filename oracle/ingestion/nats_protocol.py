@@ -50,12 +50,16 @@ logger = structlog.get_logger()
 # Protocol constants
 # ---------------------------------------------------------------------------
 STREAM_INGESTION = "oracle_ingestion"
+STREAM_CHUNKING = "oracle_chunking"
 STREAM_EXTRACTION = "oracle_extraction"
 STREAM_EMBEDDING = "oracle_embedding"
 STREAM_GRAPH_WRITES = "oracle_graph_writes"
 STREAM_INVESTIGATION = "oracle_investigation"
 STREAM_RESULTS = "oracle_results"
 STREAM_EXTRACTION_RESULTS = "oracle_extraction_results"
+# DEPRECATED — Relex runs inline in ExtractResultHandler, no post-hoc enrichment task needed.
+# Keep for backward compat with consumers still subscribed to this stream.
+STREAM_ENRICHMENT = "oracle_enrichment"
 
 # Every stream gets a companion DLQ
 DLQ_SUFFIX = "_DLQ"
@@ -116,12 +120,22 @@ class MessageType(str, Enum):
 STREAM_DEFS: Dict[str, Dict[str, Any]] = {
     # --- Task dispatch streams ---
     STREAM_INGESTION: {
-        "subjects": ["oracle.tasks.ingestion", "oracle.tasks.ingestion.*"],
+        "subjects": ["oracle.tasks.ingestion", "oracle.tasks.ingestion.*", "oracle.tasks.ingestion.>"],
         "retention": RetentionPolicy.WORK_QUEUE,
         "storage": StorageType.FILE,
         "max_age": 30 * 24 * 60 * 60,
         "max_msgs": 500_000,
         "max_msg_size": 5 * 1024 * 1024,
+        "discard": DiscardPolicy.OLD,
+        "replicas": 1,
+    },
+    STREAM_CHUNKING: {
+        "subjects": ["oracle.tasks.chunking", "oracle.tasks.chunking.*"],
+        "retention": RetentionPolicy.WORK_QUEUE,
+        "storage": StorageType.FILE,
+        "max_age": 30 * 24 * 60 * 60,
+        "max_msgs": 500_000,
+        "max_msg_size": 16 * 1024 * 1024,
         "discard": DiscardPolicy.OLD,
         "replicas": 1,
     },
@@ -131,7 +145,7 @@ STREAM_DEFS: Dict[str, Dict[str, Any]] = {
         "storage": StorageType.FILE,
         "max_age": 14 * 24 * 60 * 60,
         "max_msgs": 200_000,
-        "max_msg_size": 2 * 1024 * 1024,
+        "max_msg_size": 16 * 1024 * 1024,
         "discard": DiscardPolicy.OLD,
         "replicas": 1,
     },
@@ -141,7 +155,7 @@ STREAM_DEFS: Dict[str, Dict[str, Any]] = {
         "storage": StorageType.FILE,
         "max_age": 14 * 24 * 60 * 60,
         "max_msgs": 500_000,
-        "max_msg_size": 2 * 1024 * 1024,
+        "max_msg_size": 16 * 1024 * 1024,
         "discard": DiscardPolicy.OLD,
         "replicas": 1,
     },
@@ -166,20 +180,29 @@ STREAM_DEFS: Dict[str, Dict[str, Any]] = {
         "replicas": 1,
     },
     STREAM_RESULTS: {
-        "subjects": ["oracle.results.*"],
-        "retention": RetentionPolicy.LIMITS,
+        "subjects": ["oracle.results.>"],
+        "retention": RetentionPolicy.WORK_QUEUE,
         "storage": StorageType.FILE,
         "max_msgs": 1_000_000,
         "max_age": 90 * 24 * 60 * 60,
         "discard": DiscardPolicy.OLD,
         "replicas": 1,
     },
-    STREAM_EXTRACTION_RESULTS: {
-        "subjects": ["oracle.results.extraction.*"],
-        "retention": RetentionPolicy.LIMITS,
+    # DEPRECATED — extraction results now flow through STREAM_RESULTS (oracle.results.>).
+    # This stream is not auto-created to avoid subject overlap.
+    # STREAM_EXTRACTION_RESULTS: {
+    #     "subjects": ["oracle.results.extraction.*"],
+    #     ...
+    # },
+    # DEPRECATED — Relex runs inline in ExtractResultHandler.
+    # Stream kept for backward compat; only created when ORACLE_ENABLE_DEPRECATED_ENRICHMENT=1.
+    STREAM_ENRICHMENT: {
+        "subjects": ["oracle.tasks.enrichment.*"],
+        "retention": RetentionPolicy.WORK_QUEUE,
         "storage": StorageType.FILE,
-        "max_msgs": 1_000_000,
-        "max_age": 90 * 24 * 60 * 60,
+        "max_age": 14 * 24 * 60 * 60,
+        "max_msgs": 100_000,
+        "max_msg_size": 5 * 1024 * 1024,
         "discard": DiscardPolicy.OLD,
         "replicas": 1,
     },
@@ -325,8 +348,9 @@ class TaskResultMessage:
         return json.dumps(asdict(self)).encode()
 
     def subject(self) -> str:
-        if self.metadata.get("capability") == "extraction" or self.metadata.get("source_stage") == "extract":
-            return f"oracle.results.extraction.{self.investigation_id}"
+        # All results go to oracle.results.<investigation_id> regardless of stage.
+        # The separate oracle.results.extraction.* stream was removed because its
+        # subjects overlap with the oracle.results.* stream in NATS.
         return SUBJECT_RESULT.format(investigation_id=self.investigation_id)
 
 
@@ -801,12 +825,14 @@ __all__ = [
     # Streams
     "STREAM_DEFS",
     "STREAM_INGESTION",
+    "STREAM_CHUNKING",
     "STREAM_EXTRACTION",
     "STREAM_EMBEDDING",
     "STREAM_GRAPH_WRITES",
     "STREAM_INVESTIGATION",
     "STREAM_RESULTS",
     "STREAM_EXTRACTION_RESULTS",
+    "STREAM_ENRICHMENT",
     "DLQ_SUFFIX",
     # Enums
     "TaskStatus",

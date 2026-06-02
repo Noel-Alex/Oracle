@@ -34,7 +34,55 @@ DEFAULT_MAX_RETRIES = 3
 DEFAULT_RETRY_DELAY_SECONDS = 1.0
 DEFAULT_TIMEOUT_SECONDS = 300
 DEFAULT_WORKERS = 4
-DEFAULT_MIN_CONFIDENCE = 0.5
+DEFAULT_MIN_CONFIDENCE = 0.3  # Joint-encoder produces logit-based scores in 0-1 range
+
+# GLiNER truncates input at 384 tokens (~1500 chars). To avoid missing entities,
+# we split long texts into overlapping sub-chunks that fit within this limit.
+GLINER_MAX_CHARS = 1400  # ~350 tokens, close to but safely under the 384 limit
+GLINER_OVERLAP_CHARS = 200  # Generous overlap to avoid missing entities at boundaries
+
+
+def _is_garbage_entity(text: str) -> bool:
+    """Reject entities that are likely PDF artifacts / OCR noise / encoded data.
+
+    Filters out:
+    - All-uppercase strings with very low vowel ratio (likely base64/encoded fragments)
+    - Strings that are purely random alphanumeric (no semantic meaning)
+    """
+    if not text or len(text) < 2:
+        return True
+
+    t = text.strip()
+    if len(t) < 2:
+        return True
+
+    # Reject strings that are all uppercase with almost no vowels (>5 chars, <15% vowels)
+    if len(t) >= 5 and t == t.upper() and t.isalpha():
+        vowels = sum(1 for c in t if c in "AEIOU")
+        if vowels / len(t) < 0.15:
+            return True
+
+    # Reject strings that are >60% digits (e.g. encoded numeric IDs extracted as entities)
+    digits = sum(1 for c in t if c.isdigit())
+    if len(t) >= 4 and digits / len(t) > 0.6:
+        return True
+
+    # Reject pure gibberish: alternating consonant-vowel pattern in long strings (>8 chars)
+    # that contain no real English trigrams
+    if len(t) >= 8 and t == t.upper() and t.isalpha():
+        # Check for common English trigrams — if none found, it's likely gibberish
+        common_trigrams = {"THE", "AND", "ING", "ION", "ENT", "TIO", "FOR", "HER", "THA", "NCE"}
+        found = False
+        for i in range(len(t) - 2):
+            if t[i:i+3] in common_trigrams:
+                found = True
+                break
+        if not found:
+            vowels = sum(1 for c in t if c in "AEIOU")
+            if vowels / len(t) < 0.25:
+                return True
+
+    return False
 
 
 class EntityExtractionError(Exception):
@@ -218,8 +266,12 @@ class EntityExtractionWorker:
         self._stats = EntityExtractionStats()
         self._cancelled = False
 
-        # Entity cache for deduplication
+        # Entity cache for deduplication (LRU-bounded, max 50000 entries)
         self._entity_cache: Set[Tuple[str, str]] = set()
+        self._entity_cache_max = 50000
+
+        # Persistent HTTP client for connection reuse across calls
+        self._http_client: httpx.AsyncClient | None = None
 
         logger.info(
             "entity_extraction_worker_initialized",
@@ -274,6 +326,36 @@ class EntityExtractionWorker:
                 logger.error("gliner_model_load_failed", error=str(e))
                 self._gliner_available = False
 
+    def reset_dedup_cache(self) -> None:
+        """Reset entity dedup cache for new investigation/run.
+
+        The entity cache prevents duplicate entities from being extracted
+        across chunks, but must be reset between investigation runs to
+        avoid cache saturation (which causes entities-per-chunk collapse).
+        """
+        self._entity_cache.clear()
+        logger.info("entity_dedup_cache_reset", cache_size=0)
+
+    async def _get_client(self) -> httpx.AsyncClient:
+        """Get or create a persistent HTTP client for connection reuse."""
+        if self._http_client is None or self._http_client.is_closed:
+            self._http_client = httpx.AsyncClient(
+                timeout=httpx.Timeout(
+                    connect=self.timeout_seconds,
+                    read=self.timeout_seconds,
+                    write=self.timeout_seconds,
+                    pool=self.timeout_seconds,
+                ),
+                limits=httpx.Limits(max_connections=16, max_keepalive_connections=8),
+            )
+        return self._http_client
+
+    async def close(self) -> None:
+        """Close the persistent HTTP client."""
+        if self._http_client and not self._http_client.is_closed:
+            await self._http_client.aclose()
+            self._http_client = None
+
     def cancel(self) -> None:
         """Cancel the ongoing entity extraction operation."""
         logger.info("entity_extraction_worker_cancelled")
@@ -314,20 +396,20 @@ class EntityExtractionWorker:
         ]
 
         if self.gliner_url:
-            # Remote mode: Make HTTP POST call to REST API
-            async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-                response = await client.post(
-                    f"{self.gliner_url}/extract",
-                    json={
-                        "text": text,
-                        "labels": labels,
-                        "threshold": self.min_confidence,
-                    }
-                )
-                response.raise_for_status()
-                data = response.json()
-                # remote extract returns results as a list of entities under {"results": [{"entities": [...]}]}
-                entities_data = data.get("results", [{}])[0].get("entities", [])
+            # Remote mode: Make HTTP POST call to REST API with connection reuse
+            client = await self._get_client()
+            response = await client.post(
+                f"{self.gliner_url}/extract",
+                json={
+                    "text": text,
+                    "labels": labels,
+                    "threshold": self.min_confidence,
+                }
+            )
+            response.raise_for_status()
+            data = response.json()
+            # remote extract returns results as a list of entities under {"results": [{"entities": [...]}]}
+            entities_data = data.get("results", [{}])[0].get("entities", [])
         else:
             # Local mode: predict using local model
             entities_data = self._model.predict_entities(text, labels)
@@ -337,6 +419,10 @@ class EntityExtractionWorker:
         for entity_data in entities_data:
             # Filter by confidence threshold
             if entity_data.get('score', 0) < self.min_confidence:
+                continue
+
+            # Filter out PDF artifacts / encoded data / OCR noise
+            if _is_garbage_entity(entity_data.get('text', '')):
                 continue
 
             # Get entity type
@@ -366,6 +452,41 @@ class EntityExtractionWorker:
 
         return entities
 
+    @staticmethod
+    def _split_into_windows(
+        text: str,
+        max_chars: int = GLINER_MAX_CHARS,
+        overlap_chars: int = GLINER_OVERLAP_CHARS,
+    ) -> List[str]:
+        """Split long text into overlapping windows that fit within GLiNER's token limit.
+
+        Each window is at most ``max_chars`` characters with ``overlap_chars``
+        characters of overlap between consecutive windows to avoid missing
+        entities that span window boundaries.
+
+        Args:
+            text: The full text to split.
+            max_chars: Maximum characters per window.
+            overlap_chars: Characters of overlap between consecutive windows.
+
+        Returns:
+            List of text windows.  If the text is already short enough, a
+            single-element list is returned.
+        """
+        if len(text) <= max_chars:
+            return [text]
+
+        windows = []
+        start = 0
+        while start < len(text):
+            end = min(start + max_chars, len(text))
+            windows.append(text[start:end])
+            if end >= len(text):
+                break
+            start = end - overlap_chars
+
+        return windows
+
     async def extract(
         self,
         text: str,
@@ -373,6 +494,10 @@ class EntityExtractionWorker:
     ) -> EntityExtractionResult:
         """
         Extract entities from a single chunk.
+
+        Long texts are split into overlapping sub-chunks to avoid GLiNER's
+        384-token truncation limit.  Entities extracted from each sub-chunk
+        are merged and deduplicated.
 
         Args:
             text: Text to extract entities from
@@ -405,17 +530,43 @@ class EntityExtractionWorker:
             text_length=len(text),
         )
 
+        # Split long text into windows to avoid GLiNER's 384-token truncation
+        windows = self._split_into_windows(text)
+        if len(windows) > 1:
+            logger.info(
+                "splitting_long_chunk_for_extraction",
+                chunk_id=chunk_id,
+                text_length=len(text),
+                windows=len(windows),
+            )
+
         # Extract entities with retry logic
         start_time = time.time()
         last_error = None
 
         for attempt in range(self.max_retries + 1):
             try:
-                # Extract entities with timeout
-                entities = await asyncio.wait_for(
-                    self._extract_entities(text, chunk_id),
-                    timeout=self.timeout_seconds,
-                )
+                # Extract entities from each window, merge and deduplicate
+                all_entities: List[Entity] = []
+                seen: Set[Tuple[str, str]] = set()
+
+                for win_idx, window_text in enumerate(windows):
+                    win_chunk_id = f"{chunk_id}_w{win_idx}" if len(windows) > 1 else chunk_id
+                    win_entities = await asyncio.wait_for(
+                        self._extract_entities(window_text, win_chunk_id),
+                        timeout=self.timeout_seconds,
+                    )
+                    for entity in win_entities:
+                        # Deduplicate across windows by (text, entity_type)
+                        key = (entity.text.strip().lower(), entity.entity_type.value)
+                        if key not in seen:
+                            seen.add(key)
+                            # Use the original chunk_id so downstream processing
+                            # still links back to the source chunk
+                            entity.chunk_id = chunk_id
+                            all_entities.append(entity)
+
+                entities = all_entities
 
                 extraction_time = time.time() - start_time
 
@@ -525,18 +676,18 @@ class EntityExtractionWorker:
                 
                 try:
                     start_time = time.time()
-                    async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-                        response = await client.post(
-                            f"{self.gliner_url}/extract",
-                            json={
-                                "texts": sub_texts,
-                                "labels": labels,
-                                "threshold": self.min_confidence,
-                            }
-                        )
-                        response.raise_for_status()
-                        data = response.json()
-                        batch_outputs = data.get("results", [])
+                    client = await self._get_client()
+                    response = await client.post(
+                        f"{self.gliner_url}/extract",
+                        json={
+                            "texts": sub_texts,
+                            "labels": labels,
+                            "threshold": self.min_confidence,
+                        }
+                    )
+                    response.raise_for_status()
+                    data = response.json()
+                    batch_outputs = data.get("results", [])
 
                     extraction_time = (time.time() - start_time) / len(sub_batch)
 
@@ -558,6 +709,9 @@ class EntityExtractionWorker:
                                 if entity_key in self._entity_cache:
                                     continue
                                 self._entity_cache.add(entity_key)
+                            # LRU eviction: when cache exceeds max, flush to prevent saturation
+                            if len(self._entity_cache) > self._entity_cache_max:
+                                self._entity_cache.clear()
 
                             entities.append(entity)
 
@@ -602,7 +756,19 @@ class EntityExtractionWorker:
 
             for idx in range(0, len(chunks), actual_batch_size):
                 sub_batch = chunks[idx:idx + actual_batch_size]
-                sub_texts = [text for text, chunk_id in sub_batch]
+
+                # Split long texts into windows to avoid GLiNER's 384-token
+                # truncation.  Track which original chunk each window belongs to
+                # so we can reassemble and deduplicate after inference.
+                flat_windows: List[Tuple[str, str, int]] = []  # (text, chunk_id, window_idx)
+                chunk_window_counts: Dict[str, int] = {}
+                for text, chunk_id in sub_batch:
+                    windows = self._split_into_windows(text)
+                    chunk_window_counts[chunk_id] = len(windows)
+                    for wi, win_text in enumerate(windows):
+                        flat_windows.append((win_text, chunk_id, wi))
+
+                sub_texts = [t for t, cid, wi in flat_windows]
 
                 try:
                     start_time = time.time()
@@ -614,8 +780,11 @@ class EntityExtractionWorker:
                     )
                     extraction_time = (time.time() - start_time) / len(sub_batch)
 
-                    for (text, chunk_id), output_entities in zip(sub_batch, batch_outputs):
-                        entities = []
+                    # Group entities by original chunk_id, deduplicate across windows
+                    chunk_entities: Dict[str, List[Entity]] = {chunk_id: [] for _, chunk_id in sub_batch}
+                    chunk_seen: Dict[str, Set[Tuple[str, str]]] = {chunk_id: set() for _, chunk_id in sub_batch}
+
+                    for (win_text, chunk_id, win_idx), output_entities in zip(flat_windows, batch_outputs):
                         for e_data in output_entities:
                             entity = Entity(
                                 text=e_data.get('text', ''),
@@ -623,17 +792,32 @@ class EntityExtractionWorker:
                                 start_position=e_data.get('start', 0),
                                 end_position=e_data.get('end', 0),
                                 confidence=e_data.get('score', 0.0),
-                                chunk_id=chunk_id,
+                                chunk_id=chunk_id,  # Original chunk_id for downstream traceability
                                 metadata={'label': e_data.get('label', 'custom')},
                             )
 
-                            if self.enable_deduplication:
-                                entity_key = (entity.text, entity.entity_type.value)
-                                if entity_key in self._entity_cache:
-                                    continue
-                                self._entity_cache.add(entity_key)
+                            # Deduplicate within chunk: case-insensitive text + type.
+                            # We intentionally do NOT use the global _entity_cache here
+                            # because entities SHOULD appear across multiple chunks
+                            # (e.g., "Epstein" in chunks 0, 5, and 10).
+                            key = (entity.text.strip().lower(), entity.entity_type.value)
+                            if key in chunk_seen[chunk_id]:
+                                continue
+                            chunk_seen[chunk_id].add(key)
 
-                            entities.append(entity)
+                            chunk_entities[chunk_id].append(entity)
+
+                    for text, chunk_id in sub_batch:
+                        entities = chunk_entities[chunk_id]
+                        win_count = chunk_window_counts.get(chunk_id, 1)
+                        if win_count > 1:
+                            logger.info(
+                                "long_chunk_split_for_extraction",
+                                chunk_id=chunk_id,
+                                text_length=len(text),
+                                windows=win_count,
+                                total_entities=len(entities),
+                            )
 
                         # Update stats
                         self._stats.total_chunks += 1

@@ -77,26 +77,41 @@ function ModelRow({ model, onToggle }: { model: ModelInfo; onToggle: (m: ModelIn
 export function ModelsPage() {
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<ModelFilter>({ search: '', status: null, device: null });
   const [actionInProgress, setActionInProgress] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetchModels().then(m => { setModels(m); setLoading(false); });
+    let cancelled = false;
+    const load = () => {
+      fetchModels()
+        .then(m => { if (!cancelled) { setModels(m); setLoading(false); setError(null); } })
+        .catch(() => { if (!cancelled) { setLoading(false); setError('Failed to fetch models. Retrying...'); } });
+    };
+    load();
+    const iv = setInterval(load, 5000);
+    return () => { cancelled = true; clearInterval(iv); };
   }, []);
 
   async function handleToggle(model: ModelInfo) {
     if (actionInProgress) return;
     setActionInProgress(model.name);
-    if (model.status === 'ready') {
-      await unloadModel(model.name);
-      setModels(prev => prev.map(m => m.name === model.name ? { ...m, status: 'unloading' as const } : m));
-    } else {
-      await loadModel(model.name);
-      setModels(prev => prev.map(m => m.name === model.name ? { ...m, status: 'loading' as const } : m));
+    setActionError(null);
+    try {
+      if (model.status === 'ready') {
+        await unloadModel(model.name);
+        setModels(prev => prev.map(m => m.name === model.name ? { ...m, status: 'unloading' as const } : m));
+      } else {
+        await loadModel(model.name);
+        setModels(prev => prev.map(m => m.name === model.name ? { ...m, status: 'loading' as const } : m));
+      }
+    } catch (e) {
+      setActionError(`Failed to ${model.status === 'ready' ? 'unload' : 'load'} ${model.name}: ${(e as Error).message || String(e)}`);
+    } finally {
+      setActionInProgress(null);
+      fetchModels().then(m => setModels(m));
     }
-    setActionInProgress(null);
-    // Refresh
-    fetchModels().then(m => setModels(m));
   }
 
   const filtered = models.filter(m => {
@@ -109,14 +124,27 @@ export function ModelsPage() {
   const totalLoaded = models.filter(m => m.status === 'ready').length;
   const totalMemoryMB = models.filter(m => m.status === 'ready').reduce((s, m) => s + m.memory_mb, 0);
 
-  if (loading) return (
+  if (loading && !models.length) return (
     <div className="page-content" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '50vh' }}>
       <Loader2 className="animate-spin" size={32} style={{ color: 'var(--accent)' }} />
     </div>
   );
 
+  if (error && !models.length) return (
+    <div className="page-content" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '50vh', gap: 'var(--space-4)' }}>
+      <Zap size={32} style={{ color: 'var(--error)' }} />
+      <p style={{ color: 'var(--error)', fontSize: '0.875rem' }}>{error}</p>
+    </div>
+  );
+
   return (
     <div className="page-content">
+      {actionError && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', padding: 'var(--space-3) var(--space-4)', background: 'rgba(248,113,113,0.1)', border: '1px solid rgba(248,113,113,0.25)', borderRadius: 'var(--radius-md)', color: '#f87171', fontSize: '0.8125rem', marginBottom: 'var(--space-4)' }}>
+          <span style={{ flex: 1 }}>{actionError}</span>
+          <button onClick={() => setActionError(null)} style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer', fontSize: '1rem', padding: 0 }}>×</button>
+        </div>
+      )}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 'var(--space-4)', marginBottom: 'var(--space-6)' }}>
         <div>
           <h1 style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--text-primary)' }}>Models</h1>

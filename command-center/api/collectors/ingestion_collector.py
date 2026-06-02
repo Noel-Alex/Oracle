@@ -24,7 +24,7 @@ class IngestionCollector:
     """
 
     # Pipeline stage labels matching dispatcher constants
-    STAGES = ["parse", "chunk", "extract", "embed", "qdrant", "graph"]
+    STAGES = ["parse", "chunk", "extract", "relex", "embed", "qdrant", "graph"]
 
     def __init__(self, dsn: Optional[str] = None, poll_interval: float = 10.0):
         self._interval = poll_interval
@@ -89,6 +89,106 @@ class IngestionCollector:
 
     async def get_latest_async(self) -> dict | None:
         return self._latest
+
+    async def get_document_detail(self, file_hash: str) -> dict | None:
+        """Look up a single document by file_hash with full stage detail."""
+        if self._pool is None:
+            return None
+        try:
+            import psycopg
+            async with self._pool.connection() as conn:
+                async with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+                    # 1. Document row from ledger
+                    await cur.execute(
+                        """
+                        SELECT id, file_path, file_hash, file_size, file_type,
+                               status, created_at, updated_at
+                        FROM ingestion_ledger
+                        WHERE file_hash = %s
+                        LIMIT 1
+                        """,
+                        (file_hash,),
+                    )
+                    row = await cur.fetchone()
+                    if not row:
+                        return None
+
+                    doc = {
+                        "id": row["id"],
+                        "file_path": row["file_path"],
+                        "file_hash": row["file_hash"],
+                        "file_size": int(row["file_size"] or 0),
+                        "file_type": row["file_type"],
+                        "status": row["status"],
+                        "created_at": row["created_at"].isoformat() if row["created_at"] else "",
+                        "updated_at": row["updated_at"].isoformat() if row["updated_at"] else "",
+                        "stages": {},
+                    }
+
+                    # 2. All stage status rows
+                    await cur.execute(
+                        """
+                        SELECT stage, status, started_at, completed_at,
+                               metadata, worker_id, error
+                        FROM ledger_stage_status
+                        WHERE ledger_id = %s
+                        ORDER BY stage
+                        """,
+                        (row["id"],),
+                    )
+                    stage_rows = await cur.fetchall()
+                    for sr in stage_rows:
+                        stage_data = {
+                            "status": sr["status"],
+                            "worker_id": sr["worker_id"] or "",
+                        }
+                        if sr["started_at"]:
+                            stage_data["started_at"] = sr["started_at"].isoformat()
+                        if sr["completed_at"]:
+                            stage_data["completed_at"] = sr["completed_at"].isoformat()
+                        if sr["started_at"] and sr["completed_at"]:
+                            stage_data["elapsed_ms"] = round(
+                                (sr["completed_at"] - sr["started_at"]).total_seconds() * 1000, 1
+                            )
+                        if sr["error"]:
+                            stage_data["error"] = str(sr["error"])[:500]
+                        if sr["metadata"]:
+                            try:
+                                meta = sr["metadata"]
+                                if isinstance(meta, str):
+                                    import json
+                                    meta = json.loads(meta)
+                                stage_data["metadata"] = meta
+                            except Exception:
+                                pass
+                        doc["stages"][sr["stage"]] = stage_data
+
+                    return doc
+
+        except Exception as e:
+            logger.warning(f"IngestionCollector: Failed to get document detail for {file_hash}: {e}")
+            return None
+
+    # Re-export get_document_path for the download endpoint
+    async def get_document_path(self, file_hash: str) -> str | None:
+        """Look up the original file path on disk for a given file_hash."""
+        if self._pool is None:
+            return None
+        try:
+            import psycopg
+            async with self._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        "SELECT file_path FROM ingestion_ledger WHERE file_hash = %s LIMIT 1",
+                        (file_hash,),
+                    )
+                    row = await cur.fetchone()
+                    if not row:
+                        return None
+                    return row[0]
+        except Exception as e:
+            logger.warning(f"IngestionCollector: Failed to get document path for {file_hash}: {e}")
+            return None
 
     # ---- internals ----------------------------------------------------------
 
@@ -272,7 +372,7 @@ class IngestionCollector:
 
                     # 5. Smart Bottleneck Detection — throughput-ratio analysis
                     bottlenecks = []
-                    pipeline_stages = ["parse", "chunk", "extract", "embed"]
+                    pipeline_stages = ["parse", "chunk", "extract", "relex", "embed"]
 
                     # Collect per-stage metrics from pipeline stages
                     stage_metrics: dict[str, dict] = {}

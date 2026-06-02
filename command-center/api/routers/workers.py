@@ -41,7 +41,7 @@ async def worker_metrics(request: Request):
     collector.cleanup_stale_workers()
 
     lines = []
-    # Help/Type annotations
+    # Help/Type annotations — per-worker metrics
     lines.append("# HELP worker_tasks_received_total Total tasks received by the worker.")
     lines.append("# TYPE worker_tasks_received_total counter")
     lines.append("# HELP worker_tasks_succeeded_total Total tasks succeeded by the worker.")
@@ -70,6 +70,27 @@ async def worker_metrics(request: Request):
     lines.append("# TYPE gpu_utilization_percent gauge")
     lines.append("# HELP worker_capability_info Worker capability presence indicator.")
     lines.append("# TYPE worker_capability_info gauge")
+    # Help/Type annotations — aggregated metrics (sum across all workers)
+    lines.append("# HELP oracle_total_workers_active Number of workers with recent heartbeats.")
+    lines.append("# TYPE oracle_total_workers_active gauge")
+    lines.append("# HELP oracle_aggregate_parsing_rate Aggregate parsing rate across all workers (docs/sec).")
+    lines.append("# TYPE oracle_aggregate_parsing_rate gauge")
+    lines.append("# HELP oracle_aggregate_chunking_rate Aggregate chunking rate across all workers (chunks/sec).")
+    lines.append("# TYPE oracle_aggregate_chunking_rate gauge")
+    lines.append("# HELP oracle_aggregate_embedding_rate Aggregate embedding rate across all workers (chunks/sec).")
+    lines.append("# TYPE oracle_aggregate_embedding_rate gauge")
+    lines.append("# HELP oracle_aggregate_extraction_rate Aggregate extraction rate across all workers (chunks/sec).")
+    lines.append("# TYPE oracle_aggregate_extraction_rate gauge")
+    lines.append("# HELP oracle_aggregate_tasks_active Total active tasks across all workers.")
+    lines.append("# TYPE oracle_aggregate_tasks_active gauge")
+    lines.append("# HELP oracle_aggregate_chunks_total Total chunks processed across all workers.")
+    lines.append("# TYPE oracle_aggregate_chunks_total gauge")
+    lines.append("# HELP oracle_aggregate_entities_total Total entities extracted across all workers.")
+    lines.append("# TYPE oracle_aggregate_entities_total gauge")
+    lines.append("# HELP oracle_aggregate_gpu_vram_used_bytes Total GPU VRAM used across all workers.")
+    lines.append("# TYPE oracle_aggregate_gpu_vram_used_bytes gauge")
+    lines.append("# HELP oracle_aggregate_gpu_utilization_pct Average GPU utilization across all workers.")
+    lines.append("# TYPE oracle_aggregate_gpu_utilization_pct gauge")
 
     now = time.time()
     for worker_id, w in collector._workers_db.items():
@@ -113,6 +134,32 @@ async def worker_metrics(request: Request):
                 lines.append(f'gpu_temperature_celsius{{{gpu_labels}}} {gpu["temperature"]}')
             if "utilization" in gpu:
                 lines.append(f'gpu_utilization_percent{{{gpu_labels}}} {gpu["utilization"]}')
+
+    # ---- aggregated metrics (sum across all active workers) ----
+    active = collector.get_active_workers()
+    active_count = len(active)
+    agg_tp = collector.aggregate_throughput()
+    agg_chunk = collector.aggregate_chunk_stats()
+    agg_entity = collector.aggregate_entity_stats()
+
+    lines.append(f"oracle_total_workers_active {active_count}")
+    lines.append(f"oracle_aggregate_parsing_rate {agg_tp.get('parsing_per_sec', 0.0):.2f}")
+    lines.append(f"oracle_aggregate_chunking_rate {agg_tp.get('chunking_per_sec', 0.0):.2f}")
+    lines.append(f"oracle_aggregate_embedding_rate {agg_tp.get('embedding_per_sec', 0.0):.2f}")
+    lines.append(f"oracle_aggregate_extraction_rate {agg_tp.get('extraction_per_sec', 0.0):.2f}")
+    lines.append(f"oracle_aggregate_chunks_total {agg_chunk.get('total_chunks', 0)}")
+    lines.append(f"oracle_aggregate_entities_total {agg_entity.get('total_entities', 0)}")
+
+    # Aggregate GPU stats
+    agg_gpus = collector.aggregate_gpu_metrics()
+    total_vram = sum(g.get("vram_used", 0) for g in agg_gpus)
+    avg_util = sum(g.get("utilization", 0) for g in agg_gpus) / max(len(agg_gpus), 1)
+    lines.append(f"oracle_aggregate_gpu_vram_used_bytes {total_vram}")
+    lines.append(f"oracle_aggregate_gpu_utilization_pct {avg_util:.1f}")
+
+    # Active task count across workers
+    active_tasks = sum(1 for w in active.values() if w.get("current_task"))
+    lines.append(f"oracle_aggregate_tasks_active {active_tasks}")
 
     return Response(content="\n".join(lines) + "\n", media_type="text/plain; version=0.0.4")
 

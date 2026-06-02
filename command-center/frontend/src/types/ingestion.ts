@@ -57,4 +57,7 @@ export interface IngestionSnapshot {
   ledger_entries: LedgerEntry[];
   errors: ErrorEntry[];
   bottlenecks: Bottleneck[];
+  stage_doc_counts: Record<string, number>;
+  avg_doc_time_ms: number | null;
+  estimated_time_remaining_ms: number | null;
 }

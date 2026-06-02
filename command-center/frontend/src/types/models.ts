@@ -48,6 +48,8 @@ export interface AnalyticsSummary {
   peak_gpu: number;
   avg_network_in_mbps: number;
   avg_network_out_mbps: number;
+  collecting?: boolean;
+  message?: string;
 }
 
 export interface CommandDefinition {

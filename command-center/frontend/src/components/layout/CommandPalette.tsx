@@ -41,6 +41,12 @@ export function CommandPalette() {
   const inputRef = useRef<HTMLInputElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
+  function openPalette() {
+    setQuery('');
+    setSelectedIndex(0);
+    setOpen(true);
+  }
+
   // Build commands with actual actions
   const commands = useMemo(() => {
     const navMap: Record<string, string> = {
@@ -64,7 +70,8 @@ export function CommandPalette() {
     function handler(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
         e.preventDefault();
-        setOpen(prev => !prev);
+        if (open) setOpen(false);
+        else openPalette();
       }
       if (e.key === 'Escape') setOpen(false);
       // Number shortcuts when open
@@ -96,8 +103,6 @@ export function CommandPalette() {
 
   useEffect(() => {
     if (open) {
-      setQuery('');
-      setSelectedIndex(0);
       setTimeout(() => inputRef.current?.focus(), 50);
     }
   }, [open]);

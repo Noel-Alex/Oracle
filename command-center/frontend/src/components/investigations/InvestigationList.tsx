@@ -81,7 +81,7 @@ export function InvestigationList() {
     } finally {
       setInvListLoading(false);
     }
-  }, []);
+  }, [setInvListLoading, setInvestigations]);
 
   useEffect(() => { load(); }, [load]);
 
